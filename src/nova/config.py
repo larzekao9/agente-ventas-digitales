@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     db_pool_wait_seconds: float = Field(default=20.0, gt=0.0)
     # Cada cuánto se buscan mensajes que quedaron sin atender (0 = apagado).
     recuperar_cada_segundos: float = Field(default=30.0, ge=0.0)
+    # Fecha ISO desde la que se buscan en Kapso mensajes que no llegaron (vacío = no se buscan).
+    recuperar_entrantes_desde: str = ""
+    recuperar_entrantes_cada: float = Field(default=120.0, ge=10.0)
     # Cerebro del agente: solo «herramientas» con MODEL_PROVIDER=anthropic para productos digitales.
     agent_mode: Literal["actual", "herramientas"] = "herramientas"
     # Trato al cliente en las respuestas del cerebro con herramientas.

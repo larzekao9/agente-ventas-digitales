@@ -12,11 +12,13 @@ from nova import __version__
 from nova.channel.arm_events_router import router as arm_events_router
 from nova.channel.arm_inbox_router import router as arm_inbox_router
 from nova.channel.outbox_worker import run_outbox_worker, worker_enabled
+from nova.channel.recuperar import recuperar_habilitado, run_recuperar
 from nova.channel.webhook_router import router as webhook_router
 from nova.config import Settings, get_settings
 from nova.infra.db import abrir_pool, cerrar_pool, get_db_connection
 from nova.memory.long_term import purge_expired
 from nova.ops.ops_router import router as ops_router
+from nova.ops.salud_ia import ia_caida
 from nova.orchestration.turn_service import rescatar_pendientes
 
 logger = structlog.get_logger(__name__)
@@ -89,12 +91,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         task = asyncio.create_task(_rescatar(cfg))
         expiry = asyncio.create_task(_expire_memory(cfg))
         outbox = asyncio.create_task(run_outbox_worker(cfg)) if worker_enabled(cfg) else None
+        recuperar = asyncio.create_task(run_recuperar(cfg)) if recuperar_habilitado(cfg) else None
         try:
             yield
         finally:
             expiry.cancel()
             if outbox:
                 outbox.cancel()
+            if recuperar:
+                recuperar.cancel()
             if not task.done():
                 task.cancel()
             await cerrar_pool()
@@ -128,6 +133,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "version": __version__,
             "env": live_settings.nova_env,
             "model_provider": live_settings.model_provider,
+            "ia": "caida" if ia_caida() else "ok",
         }
 
     return application

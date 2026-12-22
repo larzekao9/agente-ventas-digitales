@@ -967,6 +967,22 @@ def _con_cierre(texto: str, t: Turno, trato: str, turno: int) -> str:
     return f"{texto}\n\n{siguiente}".strip()
 
 
+async def _conversar_o_cerrar(
+    gateway: Any, t: Turno, sistema: list[dict[str, Any]], mensajes: list[dict[str, Any]]
+) -> str:
+    """Si la IA se cae después de hacer algo (crear el pedido, cobrar), se responde con el bloque.
+
+    Volver a empezar el turno podría repetir la acción.
+    """
+    try:
+        return await _conversar(gateway, t, sistema, mensajes, _INTRO_RESUMEN)
+    except Exception as exc:
+        if not t.vistas or not _DE_GESTION & set(t.usadas):
+            raise
+        logger.warning("ia_caida_a_mitad_del_turno", usadas=t.usadas, error=str(exc)[:200])
+        return ""
+
+
 async def turno_con_herramientas(
     *,
     gateway: Any,
@@ -1160,9 +1176,7 @@ async def turno_con_herramientas(
         texto = _respuesta_comprobante(t, settings)
     forzado = bool(texto)
     if not forzado:
-        texto, t.botones = sacar_opciones(
-            await _conversar(gateway, t, sistema, mensajes, _INTRO_RESUMEN)
-        )
+        texto, t.botones = sacar_opciones(await _conversar_o_cerrar(gateway, t, sistema, mensajes))
     problemas = (
         [] if forzado else (_revisar_todo(texto, t, charla, transcript) if texto else ["sin_texto"])
     )
@@ -1186,9 +1200,7 @@ async def turno_con_herramientas(
                 ),
             }
         )
-        texto, t.botones = sacar_opciones(
-            await _conversar(gateway, t, sistema, mensajes, _INTRO_RESUMEN)
-        )
+        texto, t.botones = sacar_opciones(await _conversar_o_cerrar(gateway, t, sistema, mensajes))
         problemas = _revisar_todo(texto, t, charla, transcript) if texto else ["sin_texto"]
         # La forma se pide una vez; si no salió perfecta, la respuesta igual sirve.
         problemas = [p for p in problemas if p != "texto_apretado"]

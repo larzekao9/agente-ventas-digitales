@@ -11,6 +11,7 @@ import structlog
 from pydantic import BaseModel
 
 from nova.config import Settings, get_settings
+from nova.ops.salud_ia import ia_caida, marcar_caida, marcar_sana
 
 logger = structlog.get_logger(__name__)
 
@@ -389,6 +390,8 @@ class AnthropicGateway(OllamaGateway):
         max_tokens: int = 1500,
     ) -> Any:
         """Una vuelta de Claude con herramientas. Devuelve el mensaje tal cual (con sus bloques)."""
+        if ia_caida():  # el rescate es quien la prueba: aquí no se hace esperar al cliente
+            raise ModelUnavailableError("Claude sigue caído")
         try:
             async with self._slots:
                 return await self._claude_client().messages.create(  # type: ignore[call-overload]
@@ -402,6 +405,27 @@ class AnthropicGateway(OllamaGateway):
                 )
         except (anthropic.AnthropicError, TypeError) as exc:
             raise RuntimeError(f"Claude no disponible: {type(exc).__name__}") from exc
+
+    async def ping(self) -> bool:
+        """Si Claude contesta ahora. Incluye clave vencida o sin saldo: para el cliente es igual."""
+        try:
+            await (
+                self._claude_client()
+                .with_options(timeout=15.0, max_retries=0)
+                .messages.create(
+                    model=self._settings.anthropic_model,
+                    max_tokens=1,
+                    messages=[{"role": "user", "content": "ok"}],
+                )
+            )
+        except (anthropic.AnthropicError, TypeError) as exc:
+            if marcar_caida():
+                logger.error("ia_caida", error=f"{type(exc).__name__}: {str(exc)[:200]}")
+            return False
+        segundos = marcar_sana()
+        if segundos is not None:
+            logger.warning("ia_recuperada", segundos=round(segundos))
+        return True
 
     async def health(self) -> bool:
         return bool(self._settings.anthropic_model)

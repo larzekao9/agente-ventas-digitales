@@ -309,6 +309,30 @@ async def save_media_record(
         return int(row["id"])
 
 
+async def known_inbound_ids(
+    conn: AsyncConn, *, tenant_id: str, external_ids: list[str]
+) -> set[str]:
+    """Cuáles de esos mensajes de WhatsApp ya están guardados."""
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "SELECT external_message_id FROM inbox_messages "
+            "WHERE tenant_id = %s AND external_message_id = ANY(%s)",
+            (tenant_id, external_ids),
+        )
+        return {str(row["external_message_id"]) for row in await cur.fetchall()}
+
+
+async def discard_wait_notices(conn: AsyncConn, *, tenant_id: str, conversation_id: int) -> None:
+    """Ya hay respuesta: el «estamos con una demora» que no alcanzó a salir no se manda."""
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "UPDATE outbox_messages SET status = 'failed', last_error = 'aviso ya innecesario' "
+            "WHERE tenant_id = %s AND conversation_id = %s AND status = 'pending' "
+            "AND payload_json->>'aviso' = 'espera'",
+            (tenant_id, conversation_id),
+        )
+
+
 async def fetch_pending_inbox_batch(
     conn: AsyncConn,
     *,

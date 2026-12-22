@@ -51,6 +51,8 @@ async def load_transcript(
                 FROM outbox_messages
                 WHERE tenant_id = %(tenant)s AND conversation_id = %(conv)s
                   AND status <> 'failed'
+                  -- El aviso de demora no es parte de la charla.
+                  AND payload_json->>'aviso' IS DISTINCT FROM 'espera'
             ) AS everything
             WHERE created_at > COALESCE(
                       (SELECT forgotten_before FROM conversations WHERE id = %(conv)s),

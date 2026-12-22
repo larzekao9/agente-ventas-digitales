@@ -20,6 +20,7 @@ import structlog
 from nova.agente import puede_atender, turno_con_herramientas
 from nova.arm.cache import CachedArmOrderSystem
 from nova.arm.client import ArmOrderSystem, OrderSystem
+from nova.channel import repository
 from nova.channel.aviso_arm import avisar_en_segundo_plano, leer_aviso_sin_riesgo
 from nova.channel.dispatcher import dispatch_outbox_batch, process_conversation_inbox
 from nova.channel.escribiendo import escribiendo
@@ -50,6 +51,13 @@ from nova.memory.store import record_rate_limit
 from nova.memory.turn import load_memory, store_memory
 from nova.ops.degradation import DegradationMode
 from nova.ops.observability import TurnTraceInput, get_emergency_mode, record_turn_trace
+from nova.ops.salud_ia import (
+    MAX_FALLAS_PROPIAS,
+    EnEspera,
+    anotar_falla,
+    ia_caida,
+    olvidar_fallas,
+)
 from nova.ops.token_meter import TokenMeter
 from nova.ops.turn_stats import step, track_turn
 from nova.orchestration.fila import la_fila
@@ -173,6 +181,7 @@ async def _last_reply_text(conn: Any, *, tenant_id: str, conversation_id: int) -
             """
             SELECT payload_json FROM outbox_messages
             WHERE tenant_id = %s AND conversation_id = %s AND status <> 'failed'
+              AND payload_json->>'aviso' IS DISTINCT FROM 'espera'
             ORDER BY id DESC LIMIT 1
             """,
             (tenant_id, conversation_id),
@@ -250,6 +259,74 @@ def _buttons_reply(text: str, botones: list[str], imagen: dict[str, Any] | None)
         "fallback_template_name": "nova_seguimiento_general",
         "fallback_template_params": [text[:100] or "consulta"],
     }
+
+
+AVISO_ESPERA = {
+    "usted": (
+        "¡Gracias por escribirnos! 🎄 Ahora mismo tenemos una demora en el sistema.\n\n"
+        "Su mensaje ya quedó anotado y le respondemos por aquí apenas vuelva. "
+        "No hace falta que lo escriba de nuevo."
+    ),
+    "tu": (
+        "¡Gracias por escribirnos! 🎄 Ahora mismo tenemos una demora en el sistema.\n\n"
+        "Tu mensaje ya quedó anotado y te respondemos por aquí apenas vuelva. "
+        "No hace falta que lo escribas de nuevo."
+    ),
+}
+
+
+async def _esperar_si_se_puede(gateway: Any, conv_db_id: int) -> None:
+    """Falló la IA: si está caída, o si vale la pena reintentar, el mensaje vuelve a la cola.
+
+    Si la IA contesta a otros y esta conversación falla siempre, no se lanza nada y sigue el pase
+    a una persona.
+    """
+    ping = getattr(gateway, "ping", None)
+    if ping is None:
+        return
+    if ia_caida() or not await ping():
+        raise EnEspera(ia_caida=True)
+    if anotar_falla(conv_db_id) < MAX_FALLAS_PROPIAS:
+        raise EnEspera(ia_caida=False)
+    olvidar_fallas(conv_db_id)
+
+
+async def _avisar_espera(
+    conn: Any,
+    settings: Settings,
+    adapter: ChannelAdapter | None,
+    *,
+    tenant_id: str,
+    conv_db_id: int,
+) -> list[dict[str, Any]]:
+    """Un solo aviso por espera: la clave es el primer mensaje que quedó sin atender."""
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "SELECT MIN(id) AS primero FROM inbox_messages "
+            "WHERE tenant_id = %s AND conversation_id = %s AND status = 'pending'",
+            (tenant_id, conv_db_id),
+        )
+        fila = await cur.fetchone()
+    if not fila or fila["primero"] is None:
+        return []
+    texto = AVISO_ESPERA[settings.agent_trato]
+    aviso_id = await repository.enqueue_outbox_message(
+        conn,
+        tenant_id=tenant_id,
+        conversation_db_id=conv_db_id,
+        idempotency_key=f"aviso-espera:{conv_db_id}:{fila['primero']}",
+        delivery_mode="text",
+        payload={"text": texto, "aviso": "espera"},
+        author_role="system",
+    )
+    await conn.commit()
+    if aviso_id is None or adapter is None:
+        return []
+    enviados = await dispatch_outbox_batch(
+        conn, tenant_id=tenant_id, adapter=adapter, only_ids=[aviso_id]
+    )
+    await conn.commit()
+    return enviados
 
 
 def _pasar_por_falla(settings: Settings, motivo: str) -> dict[str, Any]:
@@ -641,6 +718,7 @@ async def process_conversation_turn(
                                     error=str(exc.__cause__ or exc)[:300],
                                 )
                         if turn_out is None and ultimo_err is not None:
+                            await _esperar_si_se_puede(meter, conv_db_id)
                             turn_out = _pasar_por_falla(settings, "claude_no_disponible")
                 if (
                     turn_out is None
@@ -765,16 +843,37 @@ async def process_conversation_turn(
             return reply_payload(reply_text, turn_out)
 
         storage = get_storage_backend(settings)
-        outbox_id = await process_conversation_inbox(
-            conn,
-            tenant_id=tenant_id,
-            conversation_db_id=conv_db_id,
-            handler=_avisando_que_escribe,
-            storage=storage,
-            media_http_client=media_http_client,
-        )
+        try:
+            outbox_id = await process_conversation_inbox(
+                conn,
+                tenant_id=tenant_id,
+                conversation_db_id=conv_db_id,
+                handler=_avisando_que_escribe,
+                storage=storage,
+                media_http_client=media_http_client,
+            )
+        except EnEspera as espera:
+            # Se deshace todo el turno: los mensajes siguen pendientes y esa es la cola.
+            await conn.rollback()
+            avisos = []
+            if espera.ia_caida:
+                avisos = await _avisar_espera(
+                    conn, settings, resolved_adapter, tenant_id=tenant_id, conv_db_id=conv_db_id
+                )
+            return {
+                "status": "en_espera",
+                "ia_caida": espera.ia_caida,
+                "chat_id": resolved_chat_id,
+                "conversation_id": conv_db_id,
+                "trace_id": None,
+                "outbox": avisos,
+            }
+        olvidar_fallas(conv_db_id)
 
         if outbox_id is not None:
+            await repository.discard_wait_notices(
+                conn, tenant_id=tenant_id, conversation_id=conv_db_id
+            )
             _emit("outbox")
             if resolved_adapter is not None:
                 outbox_results = await dispatch_outbox_batch(
@@ -879,6 +978,11 @@ async def rescatar_pendientes(settings: Settings, intentos: dict[tuple[str, int]
     `intentos` evita insistir sin fin con un mensaje que siempre falla: la clave lleva el último
     mensaje, así uno nuevo del mismo cliente vuelve a tener sus intentos.
     """
+    if ia_caida():
+        ping = getattr(get_model_gateway(settings), "ping", None)
+        if ping is None or not await ping():
+            return 0  # sigue caída: la cola espera entera
+        intentos.clear()
     async with get_db_connection(settings, register_pgvector=False) as conn, conn.cursor() as cur:
         await cur.execute(
             """
@@ -886,12 +990,14 @@ async def rescatar_pendientes(settings: Settings, intentos: dict[tuple[str, int]
             FROM inbox_messages WHERE status = 'pending'
             GROUP BY tenant_id, conversation_id
             HAVING MAX(created_at) < now() - interval '45 seconds'
+               AND MAX(received_at) > now() - interval '23 hours'
             ORDER BY MIN(created_at) LIMIT 200
             """
         )
         filas = await cur.fetchall()
     fila = la_fila(settings.turnos_a_la_vez)
     tareas = []
+    marcas = []
     vistos = set()
     for r in filas:
         tenant, conv = str(r["tenant_id"]), int(str(r["conversation_id"]))
@@ -900,12 +1006,15 @@ async def rescatar_pendientes(settings: Settings, intentos: dict[tuple[str, int]
         if fila.ocupada((tenant, conv)) or intentos.get(marca, 0) >= MAX_RESCATES:
             continue
         intentos[marca] = intentos.get(marca, 0) + 1
+        marcas.append(marca)
         tareas.append(process_webhook_turn(tenant_id=tenant, conversation_db_id=conv))
     for vieja in set(intentos) - vistos:
         del intentos[vieja]
     if tareas:
         logger.warning("mensajes_rescatados", conversaciones=len(tareas))
-        await asyncio.gather(*tareas)
+        for marca, resultado in zip(marcas, await asyncio.gather(*tareas), strict=True):
+            if resultado and resultado.get("ia_caida"):
+                intentos.pop(marca, None)  # no fue culpa del mensaje
     return len(tareas)
 
 

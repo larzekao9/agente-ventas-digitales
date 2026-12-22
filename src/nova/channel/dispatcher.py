@@ -265,6 +265,10 @@ async def dispatch_outbox_batch(
             if outcome == "retry":
                 # Lo que sigue de esta conversación espera, para no salir desordenado.
                 waiting.add(int(row["conversation_id"]))
+                if len(waiting) >= 2:
+                    # Kapso no responde: no se retiene la base probando uno por uno.
+                    logger.warning("kapso_no_disponible", error=str(exc)[:200])
+                    break
 
     return results
 
