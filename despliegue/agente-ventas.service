@@ -1,0 +1,34 @@
+[Unit]
+Description=Agente de ventas por WhatsApp (productos digitales)
+After=network.target postgresql.service plataforma-gestion.service
+
+[Service]
+Type=simple
+User=agente-ventas
+Group=agente-ventas
+WorkingDirectory=/srv/agente-ventas/app
+EnvironmentFile=/etc/agente-ventas/agente.env
+Environment=NOVA_ENV=production
+Environment=AGENT_MODE=herramientas
+Environment=MODEL_PROVIDER=anthropic
+Environment=MEMORIA_VECTORIAL=false
+ExecStart=/srv/agente-ventas/app/.venv/bin/uvicorn nova.main:app --host 127.0.0.1 --port 8100
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+MemoryMax=700M
+StateDirectory=agente-ventas
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+UMask=0077
+SyslogIdentifier=agente-ventas
+
+[Install]
+WantedBy=multi-user.target
