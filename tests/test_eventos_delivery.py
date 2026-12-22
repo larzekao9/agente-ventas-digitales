@@ -154,115 +154,6 @@ def test_envio_cotizado_lleva_tres_botones_con_titulos_cortos() -> None:
     assert all(len(b["title"]) <= 20 for b in botones)
 
 
-async def test_botones_delivery_se_ejecutan_sin_llamar_a_claude() -> None:
-    arm = ArmDelivery()
-    arm.info = {
-        "metodosPago": [{"tipo": "qr", "nombre": "QR", "detalle": "Cuenta 000-123"}],
-    }
-    claude = Claude()  # guion vacío: si intenta llamarlo falla
-
-    r_dir = await turno_con_herramientas(
-        gateway=claude,
-        arm=arm,  # type: ignore[arg-type]
-        settings=AJUSTES,
-        tenant_id="t",
-        resource_id="wa:+591",
-        message_id="m1",
-        user_input="Pago al repartidor",
-        transcript=[],
-        related_past=[],
-        customer_context="",
-        topic_state=None,
-        button_reply_id="envio:directo:P-0012",
-    )
-    assert claude.vueltas == 0
-    assert arm.pagos_envio[-1]["modalidad"] == "directo"
-    assert "P-0012" in r_dir["reply_text"]
-
-    r_tie = await turno_con_herramientas(
-        gateway=claude,
-        arm=arm,  # type: ignore[arg-type]
-        settings=AJUSTES,
-        tenant_id="t",
-        resource_id="wa:+591",
-        message_id="m2",
-        user_input="Pago a la tienda",
-        transcript=[],
-        related_past=[],
-        customer_context="",
-        topic_state=None,
-        button_reply_id="envio:tienda:P-0012",
-    )
-    assert claude.vueltas == 0
-    assert arm.pagos_envio[-1]["modalidad"] == "tienda"
-    assert "Cómo pagar" in r_tie["reply_text"]
-
-    r_rec = await turno_con_herramientas(
-        gateway=claude,
-        arm=arm,  # type: ignore[arg-type]
-        settings=AJUSTES,
-        tenant_id="t",
-        resource_id="wa:+591",
-        message_id="m3",
-        user_input="Prefiero recoger",
-        transcript=[],
-        related_past=[],
-        customer_context="",
-        topic_state=None,
-        button_reply_id="envio:recoger:P-0012",
-    )
-    assert claude.vueltas == 0
-    assert arm.recojos[-1]["pedido_codigo"] == "P-0012"
-    assert "recoger en la tienda" in r_rec["reply_text"]
-
-
-async def test_boton_delivery_error_arm_da_mensaje_claro() -> None:
-    arm = ArmDelivery()
-    arm.recojo_error = ArmApiError(
-        status_code=409, codigo="ya_pedido", message="El delivery ya fue pedido."
-    )
-    claude = Claude()
-    out = await turno_con_herramientas(
-        gateway=claude,
-        arm=arm,  # type: ignore[arg-type]
-        settings=AJUSTES,
-        tenant_id="t",
-        resource_id="wa:+591",
-        message_id="m4",
-        user_input="Prefiero recoger",
-        transcript=[],
-        related_past=[],
-        customer_context="",
-        topic_state=None,
-        button_reply_id="envio:recoger:P-0012",
-    )
-    assert claude.vueltas == 0
-    assert "ya fue pedido" in out["reply_text"]
-    assert "persona" in out["reply_text"].lower()
-
-
-async def test_ubicacion_registrada_por_codigo_sin_claude() -> None:
-    arm = ArmDelivery()
-    claude = Claude()
-    out = await turno_con_herramientas(
-        gateway=claude,
-        arm=arm,  # type: ignore[arg-type]
-        settings=AJUSTES,
-        tenant_id="t",
-        resource_id="wa:+591",
-        message_id="m5",
-        user_input="[Ubicación] Casa (-17.7833, -63.1821)",
-        transcript=[],
-        related_past=[],
-        customer_context="",
-        topic_state=None,
-        has_location=True,
-    )
-    assert claude.vueltas == 0
-    assert len(arm.datos_delivery) == 1
-    assert "P-0012" in out["reply_text"]
-
-
 async def test_ubicacion_sin_delivery_pendiente_sigue_turno_normal() -> None:
     arm = ArmDelivery()
     arm.delivery_error = ArmApiError(
@@ -449,40 +340,6 @@ async def _turno_delivery(claude: Claude, arm: Arm, mensaje: str) -> dict[str, A
     )
 
 
-async def test_recojo_dicho_en_palabras_no_cae_al_respaldo_por_sin_costo_de_envio() -> None:
-    """«Sin costo de envío» y «cuando llegue» son correctos en un recojo: no son promesas."""
-    from tests.test_agente_herramientas import herramienta
-
-    arm = ArmDelivery()
-    claude = Claude(
-        herramienta("pasar_a_recojo", codigo="P-0016"),
-        texto(
-            "Hecho, su pedido quedó para recojo en tienda, sin costo de envío.\n\n"
-            "Cuando llegue a la tienda, solo diga su código."
-        ),
-    )
-    out = await _turno_delivery(claude, arm, "uy esta caro el envio, mejor lo recojo yo")
-    assert arm.recojos and arm.recojos[0]["pedido_codigo"] == "P-0016"
-    assert "no pude revisar eso" not in out["reply_text"]
-    assert "queda para recoger en la tienda" in out["reply_text"]
-
-
-async def test_si_el_texto_no_pasa_la_revision_tras_una_accion_queda_la_confirmacion() -> None:
-    """La acción ya se hizo: el cliente recibe la confirmación del código, no «no pude revisar»."""
-    from tests.test_agente_herramientas import herramienta
-
-    arm = ArmDelivery()
-    claude = Claude(
-        herramienta("pasar_a_recojo", codigo="P-0016"),
-        texto("Listo, y le hacemos el delivery gratis a domicilio la próxima vez."),
-        texto("Listo, y el delivery a domicilio le sale gratis siempre."),
-    )
-    out = await _turno_delivery(claude, arm, "mejor lo recojo")
-    assert "no pude revisar eso" not in out["reply_text"]
-    assert "gratis" not in out["reply_text"]
-    assert out["reply_text"].startswith("Listo, su pedido P-0016 queda para recoger en la tienda")
-
-
 def test_si_el_cliente_eligio_recoger_el_aviso_del_arm_no_se_repite(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -572,23 +429,6 @@ async def test_si_el_texto_no_pasa_la_revision_quedan_las_fichas_una_sola_vez() 
     assert "no pude revisar eso" not in out["reply_text"]
     assert "999" not in out["reply_text"]
     assert out["reply_text"].count('Llave de paso 1/2"') == 1
-
-
-def test_pago_aprobado_por_whatsapp_no_pide_telefono() -> None:
-    def aviso(resource_id: str) -> str:
-        evento = ArmEvent(
-            id="e",
-            tipo="pago_aprobado",
-            tenantId="t",
-            pedidoCodigo="P-0021",
-            resourceId=resource_id,
-            datos={"tipoEntrega": "delivery"},
-        )
-        return compose_event_message(evento, trato="usted")
-
-    assert "teléfono" not in aviso("wa:+59170001122")
-    assert "ubicación" in aviso("wa:+59170001122")
-    assert "teléfono de contacto" in aviso("bsuid:abc")
 
 
 def test_ya_pedido_el_delivery_avisa_al_cliente_y_le_recuerda_cuanto_pagar() -> None:

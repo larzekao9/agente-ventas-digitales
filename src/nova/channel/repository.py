@@ -425,3 +425,36 @@ async def mark_outbox_sent(
             """,
             (external_message_id, tenant_id, outbox_id),
         )
+
+
+async def hold_outbox_until_reply(conn: AsyncConn, *, tenant_id: str, outbox_id: int) -> None:
+    """La ventana de 24 h está cerrada: el mensaje espera a que el cliente vuelva a escribir."""
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "UPDATE outbox_messages SET status = 'waiting', next_attempt_at = NULL "
+            "WHERE tenant_id = %s AND id = %s",
+            (tenant_id, outbox_id),
+        )
+
+
+async def release_waiting_outbox(conn: AsyncConn, *, tenant_id: str, conversation_id: int) -> int:
+    """El cliente respondió: lo que esperaba por él vuelve a la cola."""
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "UPDATE outbox_messages SET status = 'pending', attempts = 0, created_at = now() "
+            "WHERE tenant_id = %s AND conversation_id = %s AND status = 'waiting'",
+            (tenant_id, conversation_id),
+        )
+        return int(cur.rowcount or 0)
+
+
+async def delivery_of_message(conn: AsyncConn, *, tenant_id: str, external_id: str) -> str | None:
+    """Id de la entrega que viajó en ese mensaje de WhatsApp, si era un acceso."""
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "SELECT payload_json->>'entrega_id' AS entrega_id FROM outbox_messages "
+            "WHERE tenant_id = %s AND external_message_id = %s AND delivery_mode = 'entrega'",
+            (tenant_id, external_id),
+        )
+        row = await cur.fetchone()
+    return str(row["entrega_id"]) if row and row["entrega_id"] else None

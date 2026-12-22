@@ -171,9 +171,9 @@ def lista_categorias(
 
 def _entrega(_entrega: str, total: float, _por_cotizar: bool, unidades: int = 1) -> list[str]:
     texto_accesos = (
-        "Recibes 1 enlace con su PIN"
+        "Recibirá 1 enlace con su PIN"
         if unidades == 1
-        else f"Recibes {unidades} enlaces, cada uno con su PIN"
+        else f"Recibirá {unidades} enlaces, cada uno con su PIN"
     )
     return [f"*Total: {bs(total)}*", f"🔗 {texto_accesos}"]
 
@@ -198,7 +198,7 @@ def resumen_carrito(
         desc_linea = float(ln.get("descuento") or 0)
         if desc_linea > 0:
             lista = float(ln.get("precio_lista") or precio)
-            sub = float(ln.get("subtotal") if ln.get("subtotal") is not None else precio * cantidad)
+            sub = float(precio * cantidad if ln.get("subtotal") is None else ln["subtotal"])
             etiq = f" ({ln['etiqueta_oferta']})" if ln.get("etiqueta_oferta") else ""
             filas.append(
                 f"• {cantidad} × {ln['nombre']} — ~{bs(lista * cantidad)}~ {bs(sub)}{etiq}"

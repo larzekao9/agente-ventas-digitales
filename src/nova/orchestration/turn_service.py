@@ -47,6 +47,7 @@ from nova.infra.storage import get_storage_backend
 from nova.memory.long_term import confirms_erase
 from nova.memory.store import record_rate_limit
 from nova.memory.turn import load_memory, store_memory
+from nova.ops.degradation import DegradationMode
 from nova.ops.observability import TurnTraceInput, get_emergency_mode, record_turn_trace
 from nova.ops.token_meter import TokenMeter
 from nova.ops.turn_stats import step, track_turn
@@ -177,6 +178,19 @@ async def _last_reply_text(conn: Any, *, tenant_id: str, conversation_id: int) -
 def reply_payload(reply_text: str, turn_out: dict[str, Any]) -> dict[str, Any]:
     """Cómo sale la respuesta: lista para tocar, botones (con foto arriba), imagen o texto."""
     imagen = turn_out.get("outbound_image")
+    if isinstance(imagen, dict) and imagen.get("video_url"):
+        # Va el video y, después, el texto con sus botones: WhatsApp no admite botones en un video.
+        siguen = reply_payload(reply_text, {**turn_out, "outbound_image": None})
+        return {
+            **siguen,
+            "delivery_mode": "video",
+            "payload": {
+                "video_url": imagen["video_url"],
+                "mime_type": imagen.get("mime_type") or "video/mp4",
+                "text": reply_text,
+                "despues": {"modo": siguen["delivery_mode"], "payload": siguen["payload"]},
+            },
+        }
     if not (isinstance(imagen, dict) and (imagen.get("image_base64") or imagen.get("image_url"))):
         imagen = None
     botones = [str(b) for b in turn_out.get("reply_buttons") or [] if str(b).strip()][:3]
@@ -217,6 +231,25 @@ def _buttons_reply(text: str, botones: list[str], imagen: dict[str, Any] | None)
         "payload": payload,
         "fallback_template_name": "nova_seguimiento_general",
         "fallback_template_params": [text[:100] or "consulta"],
+    }
+
+
+def _pasar_por_falla(settings: Settings, motivo: str) -> dict[str, Any]:
+    """Sin el cerebro no se improvisa: aviso fijo y el chat queda para una persona."""
+    return {
+        "route": "handoff",
+        "route_source": "claude_error",
+        "route_reason": motivo,
+        "model_tier": "tools",
+        "model_used": settings.anthropic_model,
+        "used_fallback": True,
+        "handoff_requested": True,
+        "handoff_reason": motivo,
+        "reply_text": (
+            "Tuve un inconveniente técnico. Ya avisé a una persona del equipo para que siga "
+            "la atención por aquí."
+        ),
+        "commerce_action": "handoff_error",
     }
 
 
@@ -512,7 +545,7 @@ async def process_conversation_turn(
             _emit("agent_start")
             t0 = time.perf_counter()
             with track_turn(settings.turn_timeout_seconds, on_step=_paso) as turn:
-                turn_out = None
+                turn_out: dict[str, Any] | None = None
                 if (
                     resolved_arm is not None
                     and arm_resource_id
@@ -577,21 +610,14 @@ async def process_conversation_turn(
                                     error=str(exc.__cause__ or exc)[:300],
                                 )
                         if turn_out is None and ultimo_err is not None:
-                            turn_out = {
-                                "route": "handoff",
-                                "route_source": "claude_error",
-                                "route_reason": "claude_no_disponible",
-                                "model_tier": "tools",
-                                "model_used": settings.anthropic_model,
-                                "used_fallback": True,
-                                "handoff_requested": True,
-                                "handoff_reason": "claude_no_disponible",
-                                "reply_text": (
-                                    "En este momento tuve un inconveniente técnico. "
-                                    "Ya pasé tu mensaje a una persona del equipo para ayudarte."
-                                ),
-                                "commerce_action": "handoff_error",
-                            }
+                            turn_out = _pasar_por_falla(settings, "claude_no_disponible")
+                if (
+                    turn_out is None
+                    and settings.agent_mode == "herramientas"
+                    and live_mode not in (DegradationMode.OFF, DegradationMode.HUMAN_ONLY)
+                ):
+                    # El cerebro anterior habla de recojo y delivery: aquí no atiende nunca.
+                    turn_out = _pasar_por_falla(settings, "cerebro_no_disponible")
                 if turn_out is None:
                     turn_out = await run_agent_turn(
                         graph,

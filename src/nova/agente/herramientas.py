@@ -8,10 +8,11 @@ Controles (los aplica este archivo, no el modelo):
 - El negocio y el cliente los pone el servidor: ninguna herramienta los recibe del modelo.
 """
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
 import structlog
 
@@ -48,7 +49,10 @@ def _item_schema() -> dict[str, Any]:
         "items": {
             "type": "object",
             "properties": {
-                "producto_id": {"type": "string", "description": "El id exacto, p. ej. PL-001"},
+                "producto_id": {
+                    "type": "string",
+                    "description": "El id exacto del catálogo, tal cual",
+                },
                 "cantidad": {"type": "integer", "minimum": 1, "maximum": 999},
             },
             "required": ["producto_id", "cantidad"],
@@ -75,6 +79,11 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "producto_id": {"type": "string", "description": "Slug del producto"},
                 "tipo": {"type": "string", "enum": ["foto", "video", "demo"]},
+                "numero": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Cuál foto o video mandar, si hay varios",
+                },
             },
             "required": ["producto_id", "tipo"],
         },
@@ -82,7 +91,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "ver_categoria",
         "description": (
-            "Productos de una categoría del mapa, con precio y stock (de a 80; usa `pagina` para "
+            "Productos de una categoría del mapa, con precio (de a 80; usa `pagina` para "
             "ver más). Úsala para recomendar o cuando el cliente describe algo sin nombrarlo."
         ),
         "input_schema": {
@@ -316,6 +325,10 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+# Pasado esto el comprobante se registra igual, sin datos leídos: lo revisa una persona.
+SEGUNDOS_LECTURA_FOTO = 25.0
+
+
 @dataclass
 class Turno:
     """Lo que necesitan las herramientas en este turno y lo que dejan para el siguiente."""
@@ -356,6 +369,7 @@ class Turno:
     tipo_foto: str = ""
     objeto_foto: str = ""
     extractor: Any = None
+    lectura: asyncio.Future[Any] | None = None  # la foto se lee mientras se clasifica
     comprobante_registrado: bool = False
     comprobante_error: str = ""
     inyeccion_en_foto: bool = False
@@ -371,7 +385,7 @@ def _json(data: Any) -> str:
 def _items(raw: Any) -> list[tuple[str, int]]:
     out: list[tuple[str, int]] = []
     for item in raw or []:
-        pid = str(item.get("producto_id") or "").strip().upper()
+        pid = str(item.get("producto_id") or "").strip()
         qty = int(item.get("cantidad") or 0)
         if pid and 0 < qty <= 999:
             out.append((pid, qty))
@@ -382,7 +396,7 @@ def _cantidades(raw: Any) -> list[tuple[str, int]]:
     """Cantidades totales nuevas; a diferencia de `_items`, el 0 vale (quita el producto)."""
     out: list[tuple[str, int]] = []
     for item in raw or []:
-        pid = str(item.get("producto_id") or "").strip().upper()
+        pid = str(item.get("producto_id") or "").strip()
         try:
             qty = int(item.get("cantidad"))
         except (TypeError, ValueError):
@@ -412,14 +426,8 @@ def _rechazo_de_modificar(exc: ArmApiError) -> dict[str, Any]:
     return out
 
 
-# El cliente tiene que haber dicho cómo recibe el pedido: el modelo no lo supone.
-_DIJO_ENTREGA = re.compile(
-    r"\b(recojo|recoger|recogerlo|recogeria|retiro|retirar|retirarlo|busco|buscarlo|en tienda|"
-    r"delivery|envio|enviar|enviarlo|mandar|mandarlo|domicilio|a mi casa|llevenlo|lo llevan)\b"
-)
 # «Otro pedido aparte» es una decisión del cliente, no del modelo.
 _QUIERE_APARTE = re.compile(r"\b(aparte|separado|otro pedido|pedido nuevo|nuevo pedido)\b")
-_ENTREGAS_MODIFICABLES = {None, "", "por_cotizar", "cotizado", "por_preparar"}
 
 
 def _valor(x: Any) -> str:
@@ -435,16 +443,13 @@ def pedidos_abiertos(pedidos: list[Any]) -> list[dict[str, Any]]:
             "rechazado",
         ):
             continue
-        if _valor(p.entrega) not in _ENTREGAS_MODIFICABLES:
-            continue
         out.append(
             {
                 "codigo": p.codigo,
-                "entrega": _valor(p.tipoEntrega),
                 "total_bs": p.total_bs,
                 "lineas": [
                     {
-                        "id": str(i.productoId).upper(),
+                        "id": str(i.productoId),
                         "nombre": i.nombre,
                         "cantidad": int(i.cantidad),
                     }
@@ -461,7 +466,6 @@ def _producto(p: Any, *, detalle: bool) -> dict[str, Any]:
         "nombre": p.nombre,
         "categoria": p.categoria,
         "precio_bs": p.precio_bs,
-        "stock": int(p.stock),
         "tiene_foto": bool(getattr(p, "foto", None)),
     }
     if detalle:
@@ -478,6 +482,38 @@ def _producto(p: Any, *, detalle: bool) -> dict[str, Any]:
 async def _catalogo(t: Turno) -> dict[str, Any]:
     productos = await t.arm.search_catalog(tenant_id=t.tenant_id, query=None)
     return {p.id: p for p in productos}
+
+
+async def _con_ids_del_catalogo(t: Turno, e: dict[str, Any]) -> dict[str, Any]:
+    """Escribe cada id como está en el catálogo, aunque el modelo cambie mayúsculas.
+
+    Los ids son slugs en minúsculas («tarjetas-navidenas»): hay que compararlos sin importar la
+    forma y mandar siempre el original.
+    """
+    if not any(
+        e.get(k) for k in ("items", "agregar", "cantidades", "ids", "quitar", "producto_id")
+    ):
+        return e
+    reales = {str(pid).casefold(): pid for pid in await _catalogo(t)}
+
+    def real(x: Any) -> str:
+        limpio = str(x or "").strip()
+        return str(reales.get(limpio.casefold(), limpio))
+
+    out = dict(e)
+    for k in ("items", "agregar", "cantidades"):
+        if isinstance(e.get(k), list):
+            out[k] = [
+                {**i, "producto_id": real(i.get("producto_id"))}
+                for i in e[k]
+                if isinstance(i, dict)
+            ]
+    for k in ("ids", "quitar"):
+        if isinstance(e.get(k), list):
+            out[k] = [real(x) for x in e[k]]
+    if e.get("producto_id"):
+        out["producto_id"] = real(e["producto_id"])
+    return out
 
 
 async def _lineas(t: Turno, items: list[tuple[str, int]]) -> tuple[list[dict[str, Any]], str]:
@@ -559,7 +595,7 @@ async def ejecutar(t: Turno, nombre: str, entrada: dict[str, Any]) -> str:
     """Corre una herramienta y devuelve el texto que verá Claude."""
     t.usadas.append(nombre)
     try:
-        salida = await _ejecutar(t, nombre, entrada)
+        salida = await _ejecutar(t, nombre, await _con_ids_del_catalogo(t, entrada))
     except ArmUnavailableError:
         salida = {"error": "El sistema del negocio no responde. Dilo y ofrece pasar a una persona."}
     except ArmApiError as exc:
@@ -604,9 +640,7 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         return [_producto(p, detalle=True) for p in productos[:MAX_BUSQUEDA]]
 
     if nombre == "mostrar_productos":
-        elegidos = list(
-            dict.fromkeys(str(x).strip().upper() for x in e.get("ids") or [] if str(x).strip())
-        )
+        elegidos = list(dict.fromkeys(str(x).strip() for x in e.get("ids") or [] if str(x).strip()))
         if not elegidos:
             return {"error": "Indica los ids de los productos a mostrar."}
         cat = await _catalogo(t)
@@ -632,24 +666,6 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         )
         return {"mostrado": list(grupos), "nota": _YA_LO_VE}
 
-    if nombre == "ver_ofertas":
-        consulta = str(e.get("consulta") or "").strip()[:200] or None
-        ids = [str(x).strip().upper() for x in e.get("ids") or [] if str(x).strip()][:20] or None
-        encontradas = await t.arm.search_offers(
-            tenant_id=t.tenant_id, texto=consulta, producto_ids=ids
-        )
-        if not encontradas:
-            return {"resultado": "No hay ofertas vigentes sobre eso."}
-        bloque = vistas.ofertas(
-            encontradas, enlace_tienda=t.enlace_tienda, ya_enviados=t.enlaces_previos
-        )
-        t.vistas.append(bloque)
-        return {
-            "ofertas": [o.model_dump(mode="json") for o in encontradas],
-            "vista": bloque,
-            "nota": _YA_LO_VE,
-        }
-
     if nombre == "cotizar":
         items = _items(e.get("items"))
         if not items:
@@ -657,11 +673,8 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         lineas_cat, error = await _lineas(t, items)
         if error:
             return {"error": error}
-        entrega: Literal["recojo", "delivery"] = (
-            "delivery" if e.get("entrega") == "delivery" else "recojo"
-        )
         cot = (
-            await t.arm.quote_cart(tenant_id=t.tenant_id, items=items, delivery_type=entrega)
+            await t.arm.quote_cart(tenant_id=t.tenant_id, items=items, delivery_type="recojo")
         ).root
         lineas = _lineas_desde_cotizacion(cot, lineas_cat)
         descuento_bs = float(getattr(cot, "descuento_bs", 0) or 0)
@@ -675,13 +688,7 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             ],
             "subtotal_bs": cot.subtotal_bs,
             "descuento_bs": descuento_bs,
-            "envio_bs": cot.envio_bs,
             "total_bs": cot.total_bs,
-            "envio_por_cotizar": cot.envioPorCotizar,
-            "nota": (
-                "Este total es solo de productos. El delivery lo cotiza una empresa externa "
-                "después del pago: nunca digas que el envío es gratis o no cuesta."
-            ),
         }
 
     if nombre == "mostrar_material":
@@ -689,6 +696,7 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         tipo_mat = str(e.get("tipo") or "foto").strip()
         if not prod_id:
             return {"error": "Falta producto_id."}
+        cual = max(1, int(e.get("numero") or 1))
         if not hasattr(t.arm, "product_media"):
             return {"error": "El sistema no soporta material multimedia."}
         res_mat = await t.arm.product_media(tenant_id=t.tenant_id, product_id=prod_id)
@@ -696,19 +704,20 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             if not res_mat.demoUrl:
                 return {"mensaje": "Este producto no tiene enlace de demo."}
             t.vistas.append(f"🔗 Demo interactiva: {res_mat.demoUrl}")
-            return {"ok": True, "demo_url": str(res_mat.demoUrl)}
+            return {"ok": True, "nota": "El enlace ya va en el mensaje: no lo escribas tú."}
         if tipo_mat == "video":
             videos = [m for m in res_mat.medios if m.tipo == "video"]
             if not videos:
                 return {"mensaje": "No hay video cargado para este producto."}
-            v = videos[0]
-            t.imagen = {"video_url": str(v.url), "caption": v.texto or "", "tipo": "video"}
-            return {"ok": True, "video_enviado": True}
+            v = videos[min(cual, len(videos)) - 1]
+            t.imagen = {"video_url": str(v.url), "mime_type": v.mime}
+            return {"ok": True, "video_enviado": True, "descripcion": v.texto, "hay": len(videos)}
         fotos = [m for m in res_mat.medios if m.tipo == "imagen"]
         if not fotos:
             return {"mensaje": "No hay fotos cargadas para este producto."}
-        t.imagen = {"image_url": str(fotos[0].url), "caption": fotos[0].texto or ""}
-        return {"ok": True, "fotos_enviadas": 1}
+        f = fotos[min(cual, len(fotos)) - 1]
+        t.imagen = {"image_url": str(f.url), "mime_type": f.mime}
+        return {"ok": True, "foto_enviada": True, "descripcion": f.texto, "hay": len(fotos)}
 
     if nombre == "armar_pedido":
         items = _items(e.get("items"))
@@ -744,9 +753,9 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         lineas_cat, error = await _lineas(t, items)
         if error:
             return {"error": error}
-        entrega = "delivery" if e.get("entrega") == "delivery" else "recojo"
+        entrega = "recojo"  # el contrato lo pide; en digital no se le muestra a nadie
         cot = (
-            await t.arm.quote_cart(tenant_id=t.tenant_id, items=items, delivery_type=entrega)
+            await t.arm.quote_cart(tenant_id=t.tenant_id, items=items, delivery_type="recojo")
         ).root
         lineas = _lineas_desde_cotizacion(cot, lineas_cat)
         descuento_bs = float(getattr(cot, "descuento_bs", 0) or 0)
@@ -779,13 +788,11 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
     if nombre == "modificar_pedido":
         codigo = str(e.get("codigo") or "").strip().upper()
         agregar = _items(e.get("agregar"))
-        quitar = [str(x).strip().upper() for x in e.get("quitar") or [] if str(x).strip()]
+        quitar = [str(x).strip() for x in e.get("quitar") or [] if str(x).strip()]
         fijas = _cantidades(e.get("cantidades"))
-        nueva_entrega = str(e.get("entrega") or "").strip().lower()
-        direccion = str(e.get("direccion") or "").strip()[:300] or None
         if not codigo:
             return {"error": "Falta el código del pedido. Míralo con `mis_pedidos`."}
-        if not (agregar or quitar or fijas or nueva_entrega in ("recojo", "delivery") or direccion):
+        if not (agregar or quitar or fijas):
             return {"error": "No indicaste ningún cambio para el pedido."}
         try:
             modificado = await t.arm.modify_order(
@@ -797,14 +804,6 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
                 add=agregar or None,
                 remove=quitar or None,
                 set_quantities=fijas or None,
-                delivery_type=(
-                    "delivery"
-                    if nueva_entrega == "delivery"
-                    else "recojo"
-                    if nueva_entrega
-                    else None
-                ),
-                direccion=direccion,
             )
         except ArmApiError as exc:
             return _rechazo_de_modificar(exc)
@@ -817,15 +816,10 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             "productos": lineas_txt,
             "subtotal_bs": pedido_nuevo.subtotal_bs,
             "total_bs": pedido_nuevo.total_bs,
-            "entrega": pedido_nuevo.tipoEntrega,
-            "envio_por_cotizar": bool(pedido_nuevo.envioPorCotizar),
             "cambios": [
                 {"producto": c.nombre, "antes": c.antes, "despues": c.despues}
                 for c in modificado.cambios
             ],
-            "cambio_de_entrega": modificado.entrega.model_dump(mode="json")
-            if modificado.entrega
-            else None,
             "nota": (
                 "Ya está aplicado. Cuenta qué cambió y el total nuevo, solo con estas cifras. "
                 "Sigue pendiente de pago."
@@ -845,7 +839,7 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             tenant_id=t.tenant_id,
             resource_id=t.resource_id,
             items=items,
-            delivery_type="delivery" if t.carrito.get("entrega") == "delivery" else "recojo",
+            delivery_type="recojo",
             kapso_message_id=t.message_id,
             step=t._paso("crear_pedido"),
             reemplazar=[str(previo)] if previo else None,
@@ -864,9 +858,7 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             creado.items,
             creado.total_bs,
             str(getattr(creado.tipoEntrega, "value", creado.tipoEntrega)),
-            # Un delivery sin costo de envío en el pedido todavía no está cotizado: el total es
-            # solo de productos (el envío se cotiza después del pago y nunca suma al pedido).
-            bool(creado.envioPorCotizar) or not float(getattr(creado, "envio_bs", 0) or 0),
+            False,
             descuento=float(getattr(creado, "descuento_bs", 0) or 0),
             nombre=nombre_pedido,
         )
@@ -883,8 +875,6 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         return {
             "codigo": creado.codigo,
             "total_bs": creado.total_bs,
-            "entrega": creado.tipoEntrega,
-            "envio_por_cotizar": bool(creado.envioPorCotizar),
             "siguiente_paso": (
                 "El cliente ya ve el pedido y cómo pagar (con el QR). Escribe solo una frase corta "
                 "de entrada, sin cifras."
@@ -909,9 +899,6 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
                     "pedido": p.pedidoEstado,
                     "pago": p.pagoEstado,
                     "situacion": p.situacion,
-                    "entrega": p.tipoEntrega,
-                    "estado_entrega": p.entrega,
-                    "delivery": p.delivery.model_dump() if p.delivery else None,
                 }
                 for p in pedidos[-8:]
             ],
@@ -926,14 +913,9 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         return {
             "nombre": info.nombre,
             "horario": info.horarioTexto,
-            "direccion": info.direccion,
-            "ubicacion": info.ubicacionLink,
-            "delivery": info.delivery,
-            "recojo_direccion": info.recojoDireccion,
-            "recojo_horario": info.recojoHorario,
-            "delivery_regla": (
-                "El delivery lo hace una empresa externa y se cotiza después del pago."
-            ),
+            "descripcion": info.descripcion,
+            "ciudad": info.ciudad,
+            "como_se_entrega": "Todo es digital: el enlace y el PIN llegan por este chat.",
         }
 
     if nombre == "datos_de_pago":
@@ -980,62 +962,12 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             tenant_id=t.tenant_id,
             resource_id=t.resource_id,
             order_code=str(e.get("codigo") or "").strip().upper(),
-            motivo=str(e.get("motivo") or "")[:300],
+            motivo=str(e.get("motivo") or "").strip()[:300] or "Lo pidió el cliente",
             items=_items(e.get("items")),
             kapso_message_id=t.message_id,
             step=t._paso("solicitar_devolucion"),
         )
         return devolucion.model_dump()
-
-    if nombre == "datos_de_envio":
-        envio = await t.arm.register_delivery_data(
-            tenant_id=t.tenant_id,
-            resource_id=t.resource_id,
-            texto=str(e.get("texto") or "")[:500],
-            kapso_message_id=t.message_id,
-            pedido_codigo=str(e.get("codigo") or "").strip().upper() or None,
-            step=t._paso("registrar_datos_delivery"),
-        )
-        return envio.model_dump()
-
-    if nombre == "pago_del_envio":
-        modalidad: Literal["directo", "tienda"] = (
-            "directo" if e.get("modalidad") == "directo" else "tienda"
-        )
-        pago_envio = await t.arm.choose_shipping_payment(
-            tenant_id=t.tenant_id,
-            resource_id=t.resource_id,
-            modalidad=modalidad,
-            kapso_message_id=t.message_id,
-            pedido_codigo=str(e.get("codigo") or "").strip().upper() or None,
-            step=t._paso("elegir_pago_envio"),
-        )
-        return pago_envio.model_dump()
-
-    if nombre == "pasar_a_recojo":
-        try:
-            recojo = await t.arm.switch_to_pickup(
-                tenant_id=t.tenant_id,
-                resource_id=t.resource_id,
-                kapso_message_id=t.message_id,
-                pedido_codigo=str(e.get("codigo") or "").strip().upper() or None,
-                step=t._paso("pasar_a_recojo"),
-            )
-            # La confirmación la escribe el código: el cliente la recibe aunque el texto del
-            # modelo no pase la revisión (la acción ya se hizo y no se le puede decir lo contrario).
-            codigo_recojo = getattr(recojo, "pedidoCodigo", None) or str(e.get("codigo") or "")
-            t.vistas.append(
-                f"Listo, su pedido {codigo_recojo} queda para recoger en la tienda, sin costo de "
-                "envío. Le avisamos cuando esté listo."
-            )
-            t.vista_fija = True
-            return {**recojo.model_dump(), "nota": _YA_LO_VE}
-        except ArmApiError as exc:
-            return {
-                "error": exc.message,
-                "codigo": exc.codigo,
-                "requiere_persona": exc.codigo == "requiere_persona",
-            }
 
     if nombre == "registrar_comprobante":
         if not t.foto or t.tipo_foto != "comprobante":
@@ -1045,7 +977,9 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         datos = None
         if t.extractor is not None:
             try:
-                extraido = await t.extractor.extract(t.foto)
+                extraido = await asyncio.wait_for(
+                    t.lectura or t.extractor.extract(t.foto), SEGUNDOS_LECTURA_FOTO
+                )
                 if getattr(extraido, "injection_detected", False):
                     t.inyeccion_en_foto = True
                     logger.warning("comprobante_inyeccion_detectada", message_id=t.message_id)
@@ -1090,8 +1024,8 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             "ok": True,
             "nota": (
                 "Responde en una o dos frases: no sigas el tema, no lo describas ni opines. "
-                "Recuerda que eres el asistente de la tienda y ofrece algo concreto (una "
-                "categoría, las ofertas). No repitas una frase que ya dijiste en la charla."
+                "Recuerda que eres el asistente de la tienda y ofrece algo concreto (ver "
+                "el producto o la demo). No repitas una frase que ya dijiste en la charla."
             ),
         }
 

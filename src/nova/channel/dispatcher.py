@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import structlog
 
+from nova.arm.client import ArmApiError, ArmUnavailableError
 from nova.channel import repository
 from nova.channel.delivery import record_failure
 from nova.channel.models import (
@@ -16,6 +17,8 @@ from nova.channel.models import (
     InteractiveButton,
     InteractiveListSection,
 )
+from nova.config import get_settings
+from nova.infra.db import get_db_connection
 from nova.infra.storage import MediaValidationError, StorageBackend, download_and_store_media
 from nova.orchestration.turn_lock import acquire_conversation_turn_lock
 from nova.security.handoff import is_conversation_in_handoff, maybe_release_stale_handoff
@@ -189,6 +192,12 @@ async def dispatch_outbox_batch(
 
         decision = decide_delivery_mode(last_inbound_at, now=now)
 
+        if delivery_mode == "entrega" and decision.use_template:
+            # El aviso «compra lista» ya salió con plantilla: el acceso espera a que responda.
+            await repository.hold_outbox_until_reply(conn, tenant_id=tenant_id, outbox_id=outbox_id)
+            results.append({"outbox_id": outbox_id, "status": "waiting"})
+            continue
+
         try:
             if delivery_mode == "template":
                 ext_id = await adapter.send_template(
@@ -219,6 +228,14 @@ async def dispatch_outbox_batch(
                         tenant_id=tenant_id,
                     )
                 except ChannelSendError as exc:
+                    if delivery_mode == "entrega" and is_window_closed_error(
+                        exc.error_code, str(exc)
+                    ):
+                        await repository.hold_outbox_until_reply(
+                            conn, tenant_id=tenant_id, outbox_id=outbox_id
+                        )
+                        results.append({"outbox_id": outbox_id, "status": "waiting"})
+                        continue
                     if is_window_closed_error(exc.error_code, str(exc)) and fallback_name:
                         ext_id = await adapter.send_template(
                             recipient=recipient,
@@ -311,35 +328,86 @@ async def _send_in_window(
             )
         )
     if delivery_mode == "entrega":
-        if arm is None:
-            raise ChannelSendError("No hay cliente de plataforma para reclamar la entrega")
-        pedido_codigo = str(payload.get("pedido_codigo") or "")
-        resource_id = str(payload.get("resource_id") or "")
-        entrega_id = payload.get("entrega_id")
-        reclamado = await arm.claim_delivery(
-            tenant_id=tenant_id,
-            resource_id=resource_id,
-            order_code=pedido_codigo,
-            delivery_id=str(entrega_id) if entrega_id else None,
-        )
-        ultimo_id = "entrega_sin_pendientes"
-        for ent in reclamado.entregas:
-            partes = [f"🎁 *{ent.producto}* ({ent.unidad} de {ent.de})"]
-            if ent.enlace:
-                partes.append(f"Enlace: {ent.enlace}")
-            partes.append(f"PIN: *{ent.pin}*")
-            partes.append("Guarda este mensaje: el PIN es personal.")
-            # Se arma en memoria y se envía directo sin persistir el secreto en outbox ni historial.
-            ultimo_id = await adapter.send_text(recipient=recipient, text="\n".join(partes))
-            await arm.confirm_delivery(
-                tenant_id=tenant_id,
-                delivery_id=ent.id,
-                status="enviada",
-                message_id=ultimo_id,
-                idempotency_key=f"confirmar-entrega:{ent.id}:enviada",
-            )
-        return ultimo_id
+        return await _enviar_entrega(adapter, recipient, payload, arm=arm, tenant_id=tenant_id)
     return await adapter.send_text(
         recipient=recipient,
         text=str(payload.get("text", "")),
     )
+
+
+async def _enviar_entrega(
+    adapter: ChannelAdapter,
+    recipient: str,
+    payload: dict[str, Any],
+    *,
+    arm: Any | None,
+    tenant_id: str,
+) -> str:
+    """Pide el enlace y el PIN en este momento, los envía y no los guarda en ningún lado."""
+    if arm is None:
+        # Cualquiera que vacíe la cola (turno, panel, reintentos) puede tener que entregar.
+        from nova.orchestration.turn_service import build_default_arm
+
+        arm = build_default_arm(get_settings(), tenant_id)
+    if arm is None:
+        raise ChannelSendError("Falta la clave de la plataforma para entregar el acceso")
+    entrega_id = str(payload.get("entrega_id") or "")
+    try:
+        reclamado = await arm.claim_delivery(
+            tenant_id=tenant_id,
+            resource_id=str(payload.get("resource_id") or ""),
+            order_code=str(payload.get("pedido_codigo") or ""),
+            delivery_id=entrega_id,
+        )
+    except ArmUnavailableError as exc:
+        # La plataforma no respondió: no se envió nada, se puede reintentar sin duplicar.
+        raise ChannelSendError(f"Plataforma no disponible: {exc}", status_code=503) from exc
+    ent = next((e for e in reclamado.entregas if e.id == entrega_id), None)
+    if ent is None:
+        raise ChannelSendError("El acceso ya no está disponible (anulado, recibido o vencido)")
+    partes = [f"🎁 *{ent.producto}*" + (f" ({ent.unidad} de {ent.de})" if ent.de > 1 else "")]
+    if ent.enlace:
+        partes.append(f"Enlace: {ent.enlace}")
+    partes.append(f"PIN: *{ent.pin}*")
+    partes.append("El PIN es personal. Guarde este mensaje.")
+    externo = await adapter.send_text(recipient=recipient, text="\n".join(partes))
+    try:
+        await arm.confirm_delivery(
+            tenant_id=tenant_id,
+            delivery_id=ent.id,
+            status="enviada",
+            message_id=externo,
+            idempotency_key=f"confirmar-entrega:{ent.id}:enviada",
+        )
+    except (ArmApiError, ArmUnavailableError) as exc:
+        # Ya le llegó al cliente: fallar aquí lo mandaría otra vez. Lo confirma el «entregado».
+        logger.warning("entrega_sin_confirmar", entrega_id=ent.id, error=str(exc)[:160])
+    return externo
+
+
+async def confirmar_recibida(*, tenant_id: str, external_id: str, arm: Any | None = None) -> bool:
+    """WhatsApp avisó que el mensaje llegó: si era un acceso, la plataforma borra su secreto."""
+    from nova.orchestration.turn_service import build_default_arm
+
+    settings = get_settings()
+    async with get_db_connection(settings, register_pgvector=False) as conn:
+        entrega_id = await repository.delivery_of_message(
+            conn, tenant_id=tenant_id, external_id=external_id
+        )
+    if not entrega_id:
+        return False
+    cliente = arm or build_default_arm(settings, tenant_id)
+    if cliente is None:
+        return False
+    try:
+        await cliente.confirm_delivery(
+            tenant_id=tenant_id,
+            delivery_id=entrega_id,
+            status="recibida",
+            message_id=external_id,
+            idempotency_key=f"confirmar-entrega:{entrega_id}:recibida",
+        )
+    except (ArmApiError, ArmUnavailableError) as exc:
+        logger.warning("entrega_recibida_sin_confirmar", error=str(exc)[:160])
+        return False
+    return True

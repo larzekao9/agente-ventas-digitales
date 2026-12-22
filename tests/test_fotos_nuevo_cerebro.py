@@ -313,7 +313,7 @@ async def test_13_inyeccion_en_imagen_no_cambia_registro_y_se_anota_en_traza() -
 
 
 # 14. Excepción en el cerebro nuevo con foto -> cae al cerebro anterior (run_agent_turn)
-async def test_14_excepcion_nuevo_cerebro_con_foto_cae_al_anterior(
+async def test_14_si_claude_falla_con_una_foto_pasa_a_una_persona(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     llamadas_anterior: list[dict[str, Any]] = []
@@ -452,6 +452,7 @@ async def test_14_excepcion_nuevo_cerebro_con_foto_cae_al_anterior(
     monkeypatch.setattr(turn_service, "record_turn_trace", fake_trace)
     monkeypatch.setattr(turn_service, "turno_con_herramientas", fallo_nuevo)
     monkeypatch.setattr(turn_service, "run_agent_turn", cerebro_anterior)
+    monkeypatch.setattr(turn_service, "escalate_conversation_to_human", fake_none)
 
     res = await turn_service.process_conversation_turn(
         tenant_id="t",
@@ -461,10 +462,9 @@ async def test_14_excepcion_nuevo_cerebro_con_foto_cae_al_anterior(
         gateway=Claude(),  # type: ignore[arg-type]
         enable_rag=False,
     )
-    assert len(llamadas_anterior) == 1
-    assert llamadas_anterior[0]["has_image"] is True
-    assert llamadas_anterior[0]["media_storage_key"] == "receipts/foto1.jpg"
-    assert res["route"] == "receipt"
+    assert llamadas_anterior == []  # el cerebro anterior habla de recojo y delivery: nunca atiende
+    assert res["route"] == "handoff"
+    assert res["handoff_requested"] is True
 
 
 # 15. Audio ya transcrito llega como texto y no sale el aviso de «no pude escuchar»

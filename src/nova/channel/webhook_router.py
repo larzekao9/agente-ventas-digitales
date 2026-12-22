@@ -15,6 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 
 from nova.channel import repository
 from nova.channel.delivery import apply_status, is_status_event, parse_status
+from nova.channel.dispatcher import confirmar_recibida, dispatch_outbox_batch
 from nova.channel.kapso_adapter import KapsoAdapter
 from nova.channel.kapso_parser import parse_kapso_webhook
 from nova.channel.tenants import settings_for_tenant, tenant_for_payload
@@ -98,6 +99,10 @@ async def receive_kapso_webhook(
                     detail=detail,
                 )
                 await conn.commit()
+            if delivery_status in ("delivered", "read"):
+                background.add_task(
+                    confirmar_recibida, tenant_id=tenant_id, external_id=external_id
+                )
         return {"status": "status_update", "enqueued": 0}
 
     async with get_db_connection(settings, register_pgvector=False) as conn:
@@ -119,6 +124,7 @@ async def receive_kapso_webhook(
 
         enqueued_ids: list[int] = []
         conversation_ids: list[int] = []
+        liberadas = False
         for msg in messages:
             customer_id = await repository.upsert_customer(
                 conn,
@@ -141,10 +147,17 @@ async def receive_kapso_webhook(
                 raw_payload=payload,
             )
             enqueued_ids.append(inbox_id)
+            if await repository.release_waiting_outbox(
+                conn, tenant_id=tenant_id, conversation_id=conversation_id
+            ):
+                liberadas = True
             if conversation_id not in conversation_ids:
                 conversation_ids.append(conversation_id)
 
         await conn.commit()
+
+    if liberadas:  # accesos que esperaban a que el cliente volviera a escribir
+        background.add_task(_enviar_liberadas, tenant_id)
 
     # El cliente ve ✓✓ azul y «escribiendo…» mientras se arma la respuesta (no aplica al simulador).
     ultimo = next((m.external_message_id for m in reversed(messages) if m.external_message_id), "")
@@ -175,6 +188,22 @@ async def receive_kapso_webhook(
         "enqueued": len(enqueued_ids),
         "inbox_ids": enqueued_ids,
     }
+
+
+async def _enviar_liberadas(tenant_id: str) -> None:
+    settings = get_settings()
+    if not settings.kapso_api_key.get_secret_value().strip():
+        return
+    try:
+        async with get_db_connection(settings, register_pgvector=False) as conn:
+            await dispatch_outbox_batch(
+                conn,
+                tenant_id=tenant_id,
+                adapter=KapsoAdapter(settings_for_tenant(settings, tenant_id)),
+            )
+            await conn.commit()
+    except Exception as exc:  # noqa: BLE001 - queda en la cola y lo toma el siguiente barrido
+        logger.warning("entregas_liberadas_fallo", error=str(exc)[:200])
 
 
 async def _mostrar_escribiendo(tenant_id: str, message_id: str) -> None:

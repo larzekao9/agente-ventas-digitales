@@ -479,6 +479,8 @@ class Item5(BaseModel):
     precio_unitario_bs: float | None = None
     subtotal_bs: float | None = None
     descuento_bs: float | None = None
+    precio_lista_bs: float | None = None
+    oferta: OfertaAplicadaLinea | None = None
     oferta_nombre: str | None = None
 
 
@@ -732,7 +734,8 @@ class EntradaSolicitarDevolucion(BaseModel):
     resourceId: Annotated[str, Field(min_length=1)]
     pedidoCodigo: Annotated[str, Field(max_length=30, min_length=1)]
     motivo: Annotated[str, Field(max_length=400, min_length=1)]
-    items: Annotated[list[Item7], Field(min_length=1)]
+    # Sin lista: se devuelve lo que decida la persona que lo revisa.
+    items: list[Item7] | None = None
 
 
 class SalidaSolicitarDevolucion(BaseModel):
@@ -740,7 +743,7 @@ class SalidaSolicitarDevolucion(BaseModel):
         extra="forbid",
     )
     ok: Literal[True]
-    devolucionId: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+    devolucionId: int | str
     montoEstimadoBs: float
 
 
@@ -864,6 +867,9 @@ class SalidaInformacionNegocio(BaseModel):
     metodosPago: list[MetodosPagoItem]
     qr: Qr | None
     enlaceTienda: AnyUrl | None = None
+    descripcion: str = ""
+    ciudad: str = ""
+    trato: Literal["usted", "tu"] = "usted"
 
 
 class Detalle(RootModel[str]):

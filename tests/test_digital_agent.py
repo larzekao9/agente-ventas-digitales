@@ -17,7 +17,12 @@ from nova.execution.receipt_extractor import ClaudeVisionReceiptExtractor
 from nova.main import create_app
 
 
-def test_defaults_y_produccion_exigen_cerebro_nuevo_anthropic() -> None:
+def test_defaults_y_produccion_exigen_cerebro_nuevo_anthropic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # conftest elige el cerebro anterior para las pruebas heredadas: aquí se mira lo de fábrica.
+    monkeypatch.delenv("AGENT_MODE", raising=False)
+    monkeypatch.delenv("MODEL_PROVIDER", raising=False)
     cfg = Settings(_env_file=None)  # type: ignore[call-arg]
     assert cfg.agent_mode == "herramientas"
     assert cfg.model_provider == "anthropic"
@@ -48,7 +53,7 @@ def test_herramientas_y_vistas_sin_delivery_recojo_ni_stock() -> None:
         False,
         nombre="Ana",
     )
-    assert "Recibes 2 enlaces, cada uno con su PIN" in resumen
+    assert "Recibirá 2 enlaces, cada uno con su PIN" in resumen
     plano = resumen.lower()
     assert "delivery" not in plano
     assert "recojo" not in plano
@@ -117,7 +122,7 @@ async def test_entrega_en_memoria_no_guarda_secretos_y_confirma() -> None:
     payload_sin_secretos: dict[str, Any] = {
         "pedido_codigo": "P-0001",
         "resource_id": "wa:59170000000",
-        "entrega_id": None,
+        "entrega_id": "00000000-0000-4000-8000-000000000001",
         "text": "Acceso del pedido P-0001",
     }
     assert "654321" not in str(payload_sin_secretos)

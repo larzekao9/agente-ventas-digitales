@@ -20,7 +20,7 @@ from nova.channel.aviso_arm import avisar_en_segundo_plano, leer_aviso_sin_riesg
 from nova.channel.dispatcher import dispatch_outbox_batch
 from nova.channel.kapso_adapter import KapsoAdapter
 from nova.channel.tenants import settings_for_tenant
-from nova.config import get_settings
+from nova.config import get_settings, omitir_simulados
 from nova.execution.choices import interactive_payload
 from nova.execution.commerce_flow import normalize
 from nova.infra.db import get_db_connection
@@ -329,20 +329,30 @@ async def _send_pending(tenant_id: str) -> None:
     if not settings.kapso_api_key.get_secret_value():
         return
     try:
-        from nova.orchestration.turn_service import build_default_arm
-
-        arm = build_default_arm(settings, tenant_id)
         async with get_db_connection(settings, register_pgvector=False) as conn:
             await dispatch_outbox_batch(
                 conn,
                 tenant_id=tenant_id,
                 adapter=KapsoAdapter(settings_for_tenant(settings, tenant_id)),
-                skip_simulated=settings.nova_env == "development",
-                arm=arm,
+                skip_simulated=omitir_simulados(settings),
             )
             await conn.commit()
     except Exception as exc:  # noqa: BLE001 - el mensaje queda pendiente en outbox
         logger.error("arm_event_dispatch_failed", error=str(exc))
+
+
+async def _trato_del_negocio(tenant_id: str) -> Literal["usted", "tu"]:
+    """El que eligió el dueño en «Mi negocio»; si la plataforma no responde, el del servidor."""
+    from nova.orchestration.turn_service import build_default_arm
+
+    settings = get_settings()
+    arm = build_default_arm(settings, tenant_id)
+    if arm is not None:
+        try:
+            return (await arm.get_business_info(tenant_id=tenant_id)).trato
+        except Exception as exc:  # noqa: BLE001 - el aviso sale igual
+            logger.info("trato_no_disponible", error=str(exc)[:120])
+    return settings.agent_trato
 
 
 @router.post("/events", status_code=status.HTTP_200_OK)
@@ -465,7 +475,7 @@ async def receive_arm_event(request: Request, background: BackgroundTasks) -> di
             await conn.commit()
             return {"status": "already_told", "delivery_id": known.id}
 
-        trato = settings_for_tenant(settings, known.tenantId).agent_trato
+        trato = await _trato_del_negocio(known.tenantId)
         mode, content = compose_event_payload(known, trato=trato)
         outbox_id = await repository.enqueue_outbox_message(
             conn,
@@ -478,30 +488,27 @@ async def receive_arm_event(request: Request, background: BackgroundTasks) -> di
             fallback_template_params=template_params(known),
             author_role="system",
         )
-        # Entrega de accesos sin guardar secretos en la base del agente: se reclaman al despachar.
-        if (
-            known.tipo in ("pago_aprobado", "entrega_lista")
-            and known.pedidoCodigo
-            and known.resourceId
-        ):
-            entrega_id = str(known.datos.get("entregaId") or "") or None
-            clave_ent = f"entrega:{entrega_id}" if entrega_id else f"entrega:{known.id}"
-            await repository.enqueue_outbox_message(
-                conn,
-                tenant_id=known.tenantId,
-                conversation_db_id=conversation_id,
-                idempotency_key=clave_ent,
-                delivery_mode="entrega",
-                payload={
-                    "pedido_codigo": known.pedidoCodigo,
-                    "resource_id": known.resourceId,
-                    "entrega_id": entrega_id,
-                    "text": f"Acceso del pedido {known.pedidoCodigo}",
-                },
-                fallback_template_name="compra_lista",
-                fallback_template_params=[],
-                author_role="system",
-            )
+        # Un mensaje por acceso: si uno falla se reintenta solo ese. Aquí solo viaja el id; el
+        # enlace y el PIN se piden al enviarlo.
+        if known.tipo in ("pago_aprobado", "entrega_lista") and known.pedidoCodigo:
+            crudos = known.datos.get("entregasIds") or [known.datos.get("entregaId")]
+            ids = [str(x) for x in crudos if x] if isinstance(crudos, list) else []
+            for numero, entrega_id in enumerate(ids, start=1):
+                de = f" {numero} de {len(ids)}" if len(ids) > 1 else ""
+                await repository.enqueue_outbox_message(
+                    conn,
+                    tenant_id=known.tenantId,
+                    conversation_db_id=conversation_id,
+                    idempotency_key=f"entrega:{entrega_id}",
+                    delivery_mode="entrega",
+                    payload={
+                        "pedido_codigo": known.pedidoCodigo,
+                        "resource_id": known.resourceId,
+                        "entrega_id": entrega_id,
+                        "text": f"Acceso{de} del pedido {known.pedidoCodigo} (enlace y PIN)",
+                    },
+                    author_role="system",
+                )
         await record_arm_notice(
             conn,
             tenant_id=known.tenantId,

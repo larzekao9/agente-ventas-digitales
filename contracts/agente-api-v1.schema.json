@@ -291,9 +291,19 @@
           }
         },
         "reemplazar": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "maxItems": 5,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              }
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "zona": {
@@ -473,7 +483,7 @@
         "resumen": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 500
+          "maxLength": 600
         },
         "detalle": {
           "anyOf": [
@@ -635,184 +645,43 @@
         },
         "motivo": {
           "type": "string",
-          "minLength": 3,
+          "minLength": 1,
           "maxLength": 500
         },
         "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "productoId": {
-                "type": "string",
-                "minLength": 1
-              },
-              "cantidad": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 10000
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "productoId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "cantidad": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  }
+                },
+                "required": [
+                  "productoId",
+                  "cantidad"
+                ],
+                "additionalProperties": false
               }
             },
-            "required": [
-              "productoId",
-              "cantidad"
-            ],
-            "additionalProperties": false
-          }
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "resourceId",
         "pedidoCodigo",
         "motivo"
-      ],
-      "additionalProperties": false
-    },
-    "ErrorAgente": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "codigo": {
-          "type": "string",
-          "enum": [
-            "no_autorizado",
-            "credencial_no_corresponde",
-            "operacion_no_encontrada",
-            "tenant_invalido",
-            "json_invalido",
-            "entrada_invalida",
-            "idempotency_key_requerida",
-            "idempotency_conflicto_parametros",
-            "idempotency_en_curso",
-            "limite_tasa_excedido",
-            "stock_insuficiente",
-            "pedido_invalido",
-            "pedido_no_existe",
-            "pedido_no_elegible",
-            "ya_pagado",
-            "ya_despachado",
-            "ya_cancelado",
-            "ya_registrado",
-            "sin_pedido_por_pagar",
-            "comprobante_ambiguo",
-            "demasiados_comprobantes",
-            "imagen_invalida",
-            "sin_pedido_pagado",
-            "requiere_persona",
-            "items_invalidos",
-            "cantidad_excedida",
-            "pago_en_revision",
-            "error_interno"
-          ]
-        },
-        "error": {
-          "type": "string"
-        },
-        "detalles": {
-          "anyOf": [
-            {
-              "type": "object",
-              "propertyNames": {
-                "type": "string"
-              },
-              "additionalProperties": {}
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "codigo",
-        "error"
-      ],
-      "additionalProperties": false
-    },
-    "ProductoAgente": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "nombre": {
-          "type": "string"
-        },
-        "categoria": {
-          "type": "string"
-        },
-        "marca": {
-          "type": "string"
-        },
-        "descripcion": {
-          "type": "string"
-        },
-        "precio_bs": {
-          "type": "number"
-        },
-        "stock": {
-          "type": "number"
-        },
-        "precio_mayoreo_desde_unidades": {
-          "type": "number"
-        },
-        "atributos": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "enlace": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "uri"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "enlaceCategoria": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "uri"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "foto": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "uri"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "oferta": {
-          "type": "null"
-        }
-      },
-      "required": [
-        "id",
-        "nombre",
-        "categoria",
-        "marca",
-        "descripcion",
-        "precio_bs",
-        "stock",
-        "precio_mayoreo_desde_unidades",
-        "atributos"
       ],
       "additionalProperties": false
     },
@@ -1142,7 +1011,8 @@
           "type": "string"
         },
         "envioPorCotizar": {
-          "type": "boolean"
+          "type": "boolean",
+          "const": false
         }
       },
       "required": [
@@ -1280,7 +1150,7 @@
           "type": "number"
         },
         "creado": {
-          "type": "boolean"
+          "type": "string"
         },
         "direccion": {
           "type": [
@@ -1549,6 +1419,19 @@
               "type": "null"
             }
           ]
+        },
+        "descripcion": {
+          "type": "string"
+        },
+        "ciudad": {
+          "type": "string"
+        },
+        "trato": {
+          "type": "string",
+          "enum": [
+            "usted",
+            "tu"
+          ]
         }
       },
       "required": [
@@ -1561,7 +1444,10 @@
         "recojoDireccion",
         "recojoHorario",
         "metodosPago",
-        "qr"
+        "qr",
+        "descripcion",
+        "ciudad",
+        "trato"
       ],
       "additionalProperties": false
     },
@@ -1759,7 +1645,7 @@
               "type": "number"
             },
             "creado": {
-              "type": "boolean"
+              "type": "string"
             },
             "direccion": {
               "type": [
@@ -1794,7 +1680,32 @@
         "cambios": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              },
+              "antes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "despues": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "productoId",
+              "nombre",
+              "antes",
+              "despues"
+            ],
+            "additionalProperties": false
           }
         },
         "entrega": {

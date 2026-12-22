@@ -108,6 +108,11 @@ class Settings(BaseSettings):
     arm_events_tolerance_seconds: int = Field(default=300, gt=0)
 
 
+def omitir_simulados(settings: Settings) -> bool:
+    """Un chat simulado nunca sale por WhatsApp real; sí, si Kapso es el propio simulador."""
+    return settings.nova_env == "development" and "/sim/kapso" not in settings.kapso_api_base_url
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Devuelve instancia cacheada de Settings."""

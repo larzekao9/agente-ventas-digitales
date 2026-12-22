@@ -47,4 +47,8 @@ def split_payload(delivery_mode: str, payload: dict[str, Any]) -> list[tuple[str
         if len(caption) > MAX_CAPTION:
             image = {k: v for k, v in payload.items() if k not in ("caption", "text")}
             return [("image", image), *(("text", {"text": p}) for p in split_text(caption))]
+    elif delivery_mode == "video" and isinstance(payload.get("despues"), dict):
+        despues = payload["despues"]
+        video = {k: payload[k] for k in ("video_url", "mime_type") if payload.get(k)}
+        return [("video", video), *split_payload(despues["modo"], despues["payload"])]
     return [(delivery_mode, payload)]

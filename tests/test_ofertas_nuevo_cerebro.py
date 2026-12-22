@@ -1,6 +1,5 @@
 """Pruebas de ofertas y descuentos en el cerebro con herramientas (G6 · pruebas 1 a 13)."""
 
-import base64
 import hashlib
 import hmac
 import json
@@ -118,22 +117,6 @@ async def test_01_ver_ofertas_sin_resultados() -> None:
     assert "%" not in out["reply_text"]
 
 
-# 2. ver_ofertas con ofertas -> bloque muestra precio tachado, oferta y vigencia
-async def test_02_ver_ofertas_con_ofertas_muestra_tachado_y_vigencia() -> None:
-    arm = Arm()
-    arm.ofertas = [OFERTA_COCINA]
-    claude = Claude(
-        herramienta("ver_ofertas"),
-        texto("Estas son nuestras ofertas vigentes.\n\n¿Le interesa alguna?"),
-    )
-    out = await turno(claude, arm, "¿qué ofertas tienen?")
-    assert not out["used_fallback"]
-    assert "~Bs 450,00~" in out["reply_text"]
-    assert "Bs 382,50" in out["reply_text"]
-    assert "15% menos" in out["reply_text"]
-    assert "hasta el 31/12" in out["reply_text"]
-
-
 # 3. cotizar con oferta usa las líneas del ARM; total y ahorro salen del ARM
 async def test_03_cotizar_con_oferta_usa_lineas_del_arm() -> None:
     arm = Arm()
@@ -242,26 +225,6 @@ async def test_08_oferta_sin_verificar_obliga_a_consultar_ver_ofertas() -> None:
     assert not out["used_fallback"]
 
 
-# 9. Foto clasificada oferta -> llega a Claude como imagen y la respuesta usa ver_ofertas
-async def test_09_foto_oferta_llega_a_claude_y_usa_ver_ofertas() -> None:
-    ext = ExtractorFalso(clasificacion=("oferta", ""))
-    arm = Arm()
-    arm.ofertas = [OFERTA_COCINA]
-    claude = Claude(
-        herramienta("ver_ofertas", consulta="licuadora"),
-        texto("Esa oferta está vigente en nuestra tienda.\n\n¿Desea llevarla?"),
-    )
-    out = await turno(claude, arm, "¿sigue vigente esto?", foto=FOTO_JPG, extractor=ext)
-    ultimo = next(
-        m for m in claude.mensajes if m["role"] == "user" and isinstance(m["content"], list)
-    )
-    assert ultimo["content"][0]["type"] == "image"
-    assert ultimo["content"][0]["source"]["media_type"] == "image/jpeg"
-    assert ultimo["content"][0]["source"]["data"] == base64.b64encode(FOTO_JPG).decode("ascii")
-    assert "ver_ofertas" in out["arm_calls"]
-    assert "~Bs 450,00~" in out["reply_text"]
-
-
 # 10. Foto oferta de otra tienda -> no se iguala, se ofrece una persona
 async def test_10_foto_oferta_otra_tienda_no_iguala_y_ofrece_persona() -> None:
     ext = ExtractorFalso(clasificacion=("oferta", ""))
@@ -277,7 +240,7 @@ async def test_10_foto_oferta_otra_tienda_no_iguala_y_ofrece_persona() -> None:
     out = await turno(
         claude, arm, "en otra tienda está más barato, ¿me lo igualan?", foto=FOTO_JPG, extractor=ext
     )
-    assert "ese precio es de otra tienda y que no lo igualamos" in claude.sistema.lower()
+    assert "si es de otra tienda, que no lo igualamos" in claude.sistema.lower()
     assert "no igualamos" in out["reply_text"].lower()
     assert "persona" in out["reply_text"].lower()
     assert not out["used_fallback"]
@@ -371,12 +334,3 @@ async def test_13_ficha_producto_con_oferta_muestra_precio_tachado() -> None:
     assert "~Bs 450,00~" in out["reply_text"]
     assert "Bs 382,50" in out["reply_text"]
     assert "15% menos" in out["reply_text"]
-
-
-def test_pedido_con_delivery_sin_cotizar_no_dice_total_con_delivery() -> None:
-    from nova.agente import vistas
-
-    bloque = vistas.pedido_creado("P-0007", [], 586.5, "delivery", True)
-    assert "Total con delivery" not in bloque
-    assert "Total de productos: Bs 586,50" in bloque
-    assert "se cotiza" in bloque

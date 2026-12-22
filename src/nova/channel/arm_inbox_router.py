@@ -9,20 +9,19 @@ Reglas:
 - Una conversación tomada no la contesta el agente ni se libera sola (D7).
 """
 
-import json
 import mimetypes
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from nova.channel import repository
 from nova.channel.dispatcher import dispatch_outbox_batch
 from nova.channel.kapso_adapter import KapsoAdapter
 from nova.channel.tenants import settings_for_tenant
-from nova.config import get_settings
+from nova.config import get_settings, omitir_simulados
 from nova.execution.commerce_flow import build_resource_id
 from nova.infra.db import get_db_connection
 from nova.infra.storage import get_storage_backend
@@ -43,6 +42,15 @@ class ResponderBody(BaseModel):
     texto: str = Field(..., min_length=1, max_length=4000)
     usuario: str = Field(..., min_length=1, max_length=120)
     idempotencia: str = Field(..., min_length=1, max_length=120)
+
+
+def _leer[T: BaseModel](modelo: type[T], crudo: bytes) -> T:
+    try:
+        return modelo.model_validate_json(crudo or b"{}")
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Datos inválidos"
+        ) from exc
 
 
 def _ventana_abierta(last_inbound_at: datetime | None, now: datetime | None = None) -> bool:
@@ -89,7 +97,7 @@ async def _despachar_outbox(tenant_id: str) -> None:
                 conn,
                 tenant_id=tenant_id,
                 adapter=KapsoAdapter(settings_for_tenant(settings, tenant_id)),
-                skip_simulated=settings.nova_env == "development",
+                skip_simulated=omitir_simulados(settings),
             )
             await conn.commit()
     except Exception as exc:  # noqa: BLE001 - queda pendiente en outbox
@@ -175,7 +183,7 @@ async def listar_conversaciones(
                 """,
             (tenant_id, limite),
         )
-        rows = await cur.fetchall()
+        rows: list[dict[str, Any]] = await cur.fetchall()
 
     filtro_q = q.strip().lower()
     salida: list[dict[str, Any]] = []
@@ -258,7 +266,7 @@ async def obtener_mensajes(
                 """,
             (tenant_id, conv_id),
         )
-        conv = await cur.fetchone()
+        conv: dict[str, Any] | None = await cur.fetchone()
         if conv is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Conversación no encontrada"
@@ -319,7 +327,7 @@ async def obtener_mensajes(
                 """,
             {"tenant": tenant_id, "conv": conv_id, "antes": antes_dt, "limite": limite},
         )
-        rows = await cur.fetchall()
+        rows: list[dict[str, Any]] = await cur.fetchall()
 
     est = _estado_conversacion(str(conv["status"]), conv.get("tomada_por"))
     mensajes = [
@@ -384,7 +392,7 @@ async def obtener_media(media_id: str, request: Request) -> Response:
 @router.post("/conversaciones/{conv_id}/tomar")
 async def tomar_conversacion(conv_id: int, request: Request) -> dict[str, Any]:
     tenant_id, raw_body = await _verificar_peticion(request)
-    body = AccionUsuarioBody.model_validate(json.loads(raw_body.decode("utf-8") or "{}"))
+    body = _leer(AccionUsuarioBody, raw_body)
     settings = get_settings()
     async with get_db_connection(settings, register_pgvector=False) as conn:
         async with conn.cursor() as cur:
@@ -410,7 +418,7 @@ async def tomar_conversacion(conv_id: int, request: Request) -> dict[str, Any]:
 @router.post("/conversaciones/{conv_id}/devolver")
 async def devolver_conversacion(conv_id: int, request: Request) -> dict[str, Any]:
     tenant_id, raw_body = await _verificar_peticion(request)
-    body = AccionUsuarioBody.model_validate(json.loads(raw_body.decode("utf-8") or "{}"))
+    body = _leer(AccionUsuarioBody, raw_body)
     settings = get_settings()
     async with get_db_connection(settings, register_pgvector=False) as conn:
         async with conn.cursor() as cur:
@@ -437,7 +445,7 @@ async def devolver_conversacion(conv_id: int, request: Request) -> dict[str, Any
 async def olvidar_conversacion_cliente(conv_id: int, request: Request) -> dict[str, Any]:
     """Una persona borra la memoria del cliente: el agente lo atiende de cero (mensajes quedan)."""
     tenant_id, raw_body = await _verificar_peticion(request)
-    body = AccionUsuarioBody.model_validate(json.loads(raw_body.decode("utf-8") or "{}"))
+    body = _leer(AccionUsuarioBody, raw_body)
     settings = get_settings()
     async with get_db_connection(settings, register_pgvector=False) as conn:
         borrados = await olvidar_conversacion(
@@ -456,7 +464,7 @@ async def responder_conversacion(
     conv_id: int, request: Request, background: BackgroundTasks
 ) -> dict[str, Any]:
     tenant_id, raw_body = await _verificar_peticion(request)
-    body = ResponderBody.model_validate(json.loads(raw_body.decode("utf-8") or "{}"))
+    body = _leer(ResponderBody, raw_body)
     settings = get_settings()
 
     async with get_db_connection(settings, register_pgvector=False) as conn:
@@ -469,7 +477,7 @@ async def responder_conversacion(
                 """,
                 (tenant_id, conv_id),
             )
-            conv = await cur.fetchone()
+            conv: dict[str, Any] | None = await cur.fetchone()
             if conv is None:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND, detail="Conversación no encontrada"

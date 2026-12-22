@@ -47,11 +47,8 @@ def test_signature_window_and_tampering() -> None:
 
 
 def test_messages_are_written_by_code_from_the_event() -> None:
-    aprobado = compose_event_message(_event("pago_aprobado", datos={"tipoEntrega": "delivery"}))
-    assert "P-0007" in aprobado and "confirmado" in aprobado and "ubicación" in aprobado
-    assert "ubicación" not in compose_event_message(
-        _event("pago_aprobado", datos={"tipoEntrega": "recojo"})
-    )
+    aprobado = compose_event_message(_event("pago_aprobado", datos={"unidades": 2}))
+    assert "P-0007" in aprobado and "confirmado" in aprobado and "accesos" in aprobado
     rechazado = compose_event_message(
         _event("pago_rechazado", datos={"motivo": "El monto no coincide"})
     )
@@ -125,7 +122,11 @@ async def test_receiver_verifies_dedupes_and_queues_message(
 
     client = TestClient(app)
     try:
-        ev = _event("pago_aprobado", resourceId=f"wa:+{phone}", datos={"tipoEntrega": "recojo"})
+        ev = _event(
+            "pago_aprobado",
+            resourceId=f"wa:+{phone}",
+            datos={"unidades": 2, "entregasIds": ["ent-1", "ent-2"]},
+        )
 
         assert _post(client, ev, secret="incorrecto-incorrecto-123").status_code == 401
         assert _post(client, ev, tamper=True).status_code == 401
@@ -141,17 +142,21 @@ async def test_receiver_verifies_dedupes_and_queues_message(
             conn.cursor() as cur,
         ):
             await cur.execute(
-                "SELECT payload_json, fallback_template_name, fallback_template_params, status "
-                "FROM outbox_messages WHERE conversation_id = %s",
+                "SELECT payload_json, fallback_template_name, fallback_template_params, status, "
+                "delivery_mode, idempotency_key "
+                "FROM outbox_messages WHERE conversation_id = %s ORDER BY id",
                 (conversation_id,),
             )
             rows = await cur.fetchall()
-        assert len(rows) == 1
+        # El aviso y un mensaje por acceso; de cada acceso solo viaja el id.
+        assert [r["delivery_mode"] for r in rows] == ["text", "entrega", "entrega"]
+        assert [r["payload_json"]["entrega_id"] for r in rows[1:]] == ["ent-1", "ent-2"]
+        assert "Acceso 2 de 2" in rows[2]["payload_json"]["text"]
         assert (
             "P-0007" in rows[0]["payload_json"]["text"]
             and "confirmado" in rows[0]["payload_json"]["text"]
         )
-        assert rows[0]["fallback_template_name"] == "pago_confirmado"
+        assert rows[0]["fallback_template_name"] == "compra_lista"
         assert rows[0]["fallback_template_params"] == ["P-0007"]
 
         unknown = {**ev.model_dump(mode="json"), "id": f"evt_{uuid.uuid4()}", "tipo": "tipo_nuevo"}

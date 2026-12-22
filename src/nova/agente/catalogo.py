@@ -64,9 +64,20 @@ def por_categoria(productos: list[Producto]) -> dict[str, list[Producto]]:
     return dict(sorted(grupos.items()))
 
 
+PRODUCTOS_CON_FICHA = 10
+
+
 def mapa(productos: list[Producto]) -> str:
     """Lo que existe en la tienda, en el tamaño que quepa."""
     grupos = por_categoria(productos)
+    if len(productos) <= PRODUCTOS_CON_FICHA:
+        # Una tienda digital vende pocas cosas: con la ficha siempre delante no improvisa cómo
+        # funcionan ni tiene que acordarse de buscarla.
+        fichas = [f"- {p.nombre} [{p.id}]: {p.descripcion}" for p in productos]
+        return (
+            "CATÁLOGO COMPLETO (precios con herramientas). Para explicar cómo funciona un "
+            "producto, usa solo lo que dice aquí:\n" + "\n".join(fichas)
+        )
     if len(productos) <= NOMBRES_EN_MAPA:
         filas = [
             f"- {cat}: " + "; ".join(f"{p.nombre} [{p.id}]" for p in lista)

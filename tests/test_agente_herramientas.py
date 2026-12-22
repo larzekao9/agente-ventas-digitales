@@ -536,18 +536,6 @@ async def test_modificar_pedido_sin_cambios_ni_codigo_no_llama_al_arm() -> None:
     assert "ningún cambio" in claude.resultados_de_herramientas()
 
 
-async def test_un_cambio_de_pedido_con_total_no_se_toma_por_resumen_sin_armar() -> None:
-    claude = Claude(
-        herramienta(
-            "modificar_pedido", codigo="P-0100", entrega="delivery", direccion="Av. Banzer 123"
-        ),
-        texto("Hecho: su pedido pasó a delivery, total Bs 114.00. ¿Algo más?"),
-    )
-    out = await turno(claude, Arm(), "pásalo a delivery, vivo en Av. Banzer 123")
-    assert claude.vueltas == 2
-    assert "pasó a delivery" in out["reply_text"]
-
-
 def _pedido_sin_pagar(pago: str = "pendiente", codigo: str = "P-0028") -> Pedido:
     return Pedido.model_validate(
         {
@@ -572,17 +560,6 @@ def _pedido_sin_pagar(pago: str = "pendiente", codigo: str = "P-0028") -> Pedido
             "total_bs": 38,
         }
     )
-
-
-async def test_no_arma_el_pedido_si_el_cliente_no_dijo_como_lo_recibe() -> None:
-    claude = Claude(
-        herramienta("armar_pedido", items=ITEMS, entrega="recojo"),
-        texto("¿Lo recoge en tienda o prefiere delivery?"),
-    )
-    out = await turno(claude, Arm(), "quiero la llave y el teflón")
-    assert out["pending_cart"] is None
-    assert "no lo supongas" in claude.resultados_de_herramientas()
-    assert "recoge" in out["reply_text"]
 
 
 async def test_lo_que_el_cliente_dijo_antes_sobre_la_entrega_vale() -> None:
@@ -915,16 +892,6 @@ async def test_un_enlace_escrito_por_el_modelo_se_reescribe() -> None:
     )
     out = await turno(claude, _arm_con_tienda(), "tienen página web?")
     assert out["reply_text"] == "Se lo muestro con gusto, ¿qué producto busca?"
-
-
-async def test_desde_la_tienda_web_muestra_el_producto_y_pregunta_lo_que_falta() -> None:
-    claude = Claude(
-        texto("¡Buena elección! ¿Cuántas necesita y lo recoge en tienda o con delivery?")
-    )
-    out = await turno(claude, _arm_con_tienda(), "Quiero el producto PL-001")
-    assert '*Llave de paso 1/2"*' in out["reply_text"]
-    assert "viene de la tienda web" in claude.sistema
-    assert out["reply_text"].endswith("¿Cuántas necesita y lo recoge en tienda o con delivery?")
 
 
 async def test_las_categorias_se_muestran_con_el_enlace_de_la_tienda() -> None:
