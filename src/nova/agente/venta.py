@@ -1,0 +1,193 @@
+"""El empuje de venta que no puede depender de que el modelo se acuerde.
+
+- El video del producto sale en el primer contacto, sin preguntar si lo quiere ver.
+- Si el agente dice que manda una foto o un video, esa foto o ese video sale de verdad.
+- Toda respuesta comercial termina invitando a comprar o a terminar el pedido.
+- Los botones son respuestas para decidir, nunca preguntas.
+"""
+
+import re
+import unicodedata
+
+CANTIDADES = ["Quiero 1", "Quiero 2", "Quiero 3"]
+_MATERIAL = r"(videos?|fotos?|imagen(es)?|demo|material|animacion)"
+_VERLO = r"como (se )?(ve|ven|abre|queda|luce|funciona)"
+_DAR = (
+    r"(muestro|mostrare|mostrarle|mostrarte|envio|enviare|mando|mandare|paso|pasare|comparto|"
+    r"compartire|dejo|dejare|aqui (tiene|tienes|esta|va|le va|te va|le dejo|te dejo)|"
+    r"(mire|mira|vea) (el|la|este|esta))"
+)
+_PROMETE = re.compile(rf"\b{_DAR}\b[^.?!\n]{{0,60}}\b({_MATERIAL}|{_VERLO})\b")
+_PREGUNTA = re.compile(r"¿[^¿?]*\?")
+_OFRECE = re.compile(
+    rf"\b(ver|verl[ao]s?|vea|muestr\w*|mostr\w*|envi\w*|mand\w*|pas[eo]|compart\w*|conocer)\b"
+    rf"[^?]*\b({_MATERIAL}|{_VERLO})\b|\b({_MATERIAL})\b[^?]*\b(ver|verl[ao]s?|envi\w*|mand\w*)\b"
+)
+# «Si desea ver más fotos, dígame»: es la misma oferta sin signos de pregunta.
+_OFRECE_SIN_PREGUNTA = re.compile(
+    rf"\b(si|cuando) (desea|deseas|quiere|quieres|gusta|gustas|le interesa|te interesa)\b.*"
+    rf"\b(ver|verl[ao]s?|{_MATERIAL})\b"
+)
+_NO_ES_MATERIAL = re.compile(r"\b(comprobante|qr|pago|pagar|pin|transferencia)\b")
+_PIDE = re.compile(
+    rf"\b(ver|vea|muestr\w*|mostr\w*|envi\w*|mand\w*|pas\w*|quiero|tiene[ns]?|hay)\b"
+    rf"[^\n]{{0,40}}\b{_MATERIAL}\b|^\W*(el |la |las |los |un |una )?{_MATERIAL}\W*$"
+)
+# Aquí no toca vender: reclamos, gestiones, despedidas o un «no» claro.
+_NO_VENDER = re.compile(
+    r"\b(reclam\w*|reembols\w*|devoluci\w*|devolv\w*|cancel\w*|anul\w*|estafa\w*|queja\w*|pin|"
+    r"no (me )?(funciona|llega|llego|abre|sirve|deja|carga)|ya pague|comprobante|"
+    r"no,? gracias|no (lo |la )?quiero|no me interesa|no me escrib\w*|deje de|dejen de|"
+    r"chau|adios|hasta luego)\b"
+)
+_NOMBRE = re.compile(r"\ba nombre de quien\b|\b(su|tu) nombre\b|\bcomo se llama\b")
+_ES_PREGUNTA = re.compile(r"^(cuant|cual|que|quien|como|donde|a nombre)\w*\b")
+_CIERRES = {
+    "usted": (
+        "¿Cuántas le preparo?",
+        "¿Con cuántas empezamos su pedido?",
+        "¿Cuántas va a querer?",
+    ),
+    "tu": ("¿Cuántas te preparo?", "¿Con cuántas empezamos tu pedido?", "¿Cuántas vas a querer?"),
+}
+
+
+def plano(texto: str) -> str:
+    sin_tildes = unicodedata.normalize("NFKD", texto.lower())
+    return "".join(c for c in sin_tildes if not unicodedata.combining(c))
+
+
+def toca_vender(texto_cliente: str) -> bool:
+    return not _NO_VENDER.search(plano(texto_cliente))
+
+
+def pide_material(texto_cliente: str) -> str:
+    """«foto», «video», «demo» o vacío, según lo que el cliente pide ver."""
+    p = plano(texto_cliente)
+    if _NO_ES_MATERIAL.search(p) or not _PIDE.search(p):
+        return ""
+    return _cual(p) or "video"
+
+
+def _cual(p: str) -> str:
+    if re.search(r"\b(video|animacion)", p):
+        return "video"
+    if re.search(r"\b(foto|imagen)", p):
+        return "foto"
+    return "demo" if re.search(r"\bdemo\b", p) else ""
+
+
+def promete_material(texto: str) -> str:
+    """Qué dijo que manda («video», «foto», «demo»); vacío si no prometió nada."""
+    for frase in re.split(r"[.?!\n]+", plano(texto)):
+        if (m := _PROMETE.search(frase)) and not _NO_ES_MATERIAL.search(frase):
+            return _cual(m.group(0)) or "video"
+    return ""
+
+
+def sin_ofrecer(texto: str) -> tuple[str, str]:
+    """Quita «¿quiere ver el video?» y dice qué ofrecía: en vez de preguntar, se manda."""
+    ofrecido = ""
+
+    def quitar(m: re.Match[str]) -> str:
+        nonlocal ofrecido
+        p = plano(m.group(0))
+        if not _OFRECE.search(p) or _NO_ES_MATERIAL.search(p):
+            return m.group(0)
+        ofrecido = ofrecido or _cual(p) or "video"
+        return ""
+
+    limpio = _PREGUNTA.sub(quitar, texto)
+    frases = re.split(r"(?<=[.!])[ \t]+|(\n+)", limpio)
+    quedan: list[str] = []
+    for f in frases:
+        if f and _OFRECE_SIN_PREGUNTA.search(plano(f)) and not _NO_ES_MATERIAL.search(plano(f)):
+            ofrecido = ofrecido or _cual(plano(f)) or "video"
+            continue
+        if f:
+            quedan.append(f)
+    if not ofrecido:
+        return texto, ""
+    limpio = ""
+    for f in quedan:
+        limpio += f if f.startswith("\n") or not limpio or limpio.endswith("\n") else f" {f}"
+    return re.sub(r"\n{3,}", "\n\n", limpio).strip(), ofrecido
+
+
+def sin_numerar(texto: str) -> str:
+    """Los pasos «1. …» del modelo van con viñetas: numerados, WhatsApp los haría una lista."""
+    return re.sub(r"^[ \t]*\d{1,2}[.)][ \t]+", "• ", texto, flags=re.M)
+
+
+def pregunta_final(texto: str) -> str:
+    halladas = _PREGUNTA.findall(texto)
+    return plano(halladas[-1]) if halladas else ""
+
+
+def cierre(trato: str, turno: int) -> str:
+    opciones = _CIERRES[trato]
+    return opciones[turno % len(opciones)]
+
+
+_FLOJA = re.compile(
+    r"\b(que (le|te) parece|en que (mas )?(puedo|le|te)|algo mas|alguna (otra )?(duda|pregunta)|"
+    r"(se|te) l[ao]s? (mando|envio|muestro|paso|comparto|dejo)|"
+    r"(le|te) gustaria saber|(le|te) aviso|me (escribe|avisa)s?|"
+    r"quiere saber|quieres saber|(le|te) gusto|(le|te) gusta)\b"
+)
+
+
+def pregunta_floja(pregunta: str) -> bool:
+    """«¿Qué le parece?», «¿En qué más le ayudo?»: no llevan a comprar."""
+    return bool(_FLOJA.search(pregunta))
+
+
+def sin_pregunta_floja(texto: str) -> str:
+    halladas = _PREGUNTA.findall(texto)
+    if not halladas or not pregunta_floja(plano(halladas[-1])):
+        return texto
+    antes, _, despues = texto.rpartition(halladas[-1])
+    return (antes.rstrip() + despues.rstrip()).strip()
+
+
+def una_sola_pregunta(texto: str, trato: str) -> str:
+    """«¿Cuántas quiere y a nombre de quién?» → solo la cantidad: el nombre se pide después."""
+    if "?" not in texto:
+        return texto
+    preguntas = _PREGUNTA.findall(texto)
+    juntas = plano(" ".join(preguntas))
+    if not (_NOMBRE.search(juntas) and re.search(r"\bcuant[ao]s\b", juntas)):
+        return texto
+    cuantas = "cuántos" if re.search(r"\bcuantos\b", juntas) else "cuántas"
+    quiere = "quieres" if trato == "tu" else "quiere"
+    for p in preguntas[1:]:
+        texto = texto.replace(p, "")
+    texto = texto.replace(preguntas[0], f"¿{cuantas.capitalize()} {quiere}?")
+    return re.sub(r"(?m)^\s*•\s*$\n?", "", re.sub(r"[ \t]{2,}", " ", texto)).strip()
+
+
+def sin_despedida(texto: str) -> str:
+    """«Quedo atento» cierra la charla en vez de la venta."""
+    return re.sub(r"\s*(¡)?quedo atent[oa][^.!?\n]*[.!]?", "", texto, flags=re.I).strip()
+
+
+def con_punto(texto: str) -> str:
+    """«Le envío el video:» → «Le envío el video.»: el video ya salió antes que el texto."""
+    return re.sub(r"[ \t]*:\s*$", ".", texto)
+
+
+def botones(texto: str, propuestos: list[str]) -> list[str]:
+    """Solo respuestas que el cliente daría para decidir."""
+    final = pregunta_final(texto)
+    if _NOMBRE.search(final):
+        return []
+    if re.search(r"\bcuant[ao]s\b", final):
+        return list(CANTIDADES)
+    return [
+        b
+        for b in propuestos
+        if "?" not in b
+        and "¿" not in b
+        and not _ES_PREGUNTA.search(plano(b))
+        and not re.search(rf"\b{_MATERIAL}\b", plano(b))
+    ]

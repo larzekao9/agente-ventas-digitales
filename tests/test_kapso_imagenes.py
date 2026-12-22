@@ -9,6 +9,7 @@ import pytest
 from pydantic import SecretStr
 
 from nova.channel.kapso_adapter import KapsoAdapter
+from nova.channel.models import ChannelSendError
 from nova.config import Settings
 
 PNG = b"\x89PNG\r\n\x1a\nfalso"
@@ -105,3 +106,29 @@ async def test_marcar_leido_muestra_escribiendo() -> None:
             "typing_indicator": {"type": "text"},
         }
     ]
+
+
+async def test_el_video_publico_se_sube_una_vez_y_se_reutiliza(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kapso, vistas = _adaptador("https://api.kapso.test")
+
+    async def bajar(url: str) -> tuple[bytes, str]:
+        return b"mp4", "video/mp4"
+
+    monkeypatch.setattr(kapso, "_bajar_video", bajar)
+    for _ in range(2):
+        await kapso.send_video("591700", video_url="https://tienda.test/subido-una-vez.mp4")
+    assert [r.url.path.rsplit("/", 1)[-1] for r in vistas] == ["media", "messages", "messages"]
+    assert json.loads(vistas[2].content)["video"] == {"id": "MEDIA-1"}
+
+
+async def test_si_el_video_no_se_puede_subir_va_por_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    kapso, vistas = _adaptador("https://api.kapso.test")
+
+    async def bajar(url: str) -> tuple[bytes, str]:
+        raise ChannelSendError("no se pudo")
+
+    monkeypatch.setattr(kapso, "_bajar_video", bajar)
+    await kapso.send_video("591700", video_url="https://tienda.test/otro.mp4")
+    assert json.loads(vistas[0].content)["video"] == {"link": "https://tienda.test/otro.mp4"}

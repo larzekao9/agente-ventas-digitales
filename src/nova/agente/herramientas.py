@@ -72,7 +72,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "mostrar_material",
         "description": (
             "Muestra al cliente fotos, video o enlace de demo de un producto digital. "
-            "Usa tipo='foto', 'video' o 'demo'. El video se envía como máximo una vez por charla."
+            "Usa tipo='foto', 'video' o 'demo'. Se manda sin preguntar si lo quiere ver."
         ),
         "input_schema": {
             "type": "object",
@@ -361,6 +361,7 @@ class Turno:
     rubro_tienda: str = ""
     enlaces_previos: set[str] = field(default_factory=set)  # ya enviados en la conversación
     mostrados: list[str] = field(default_factory=list)
+    productos: list[Any] = field(default_factory=list)  # el catálogo de este turno
     nombres_catalogo: set[str] = field(default_factory=set)  # nombres en minúsculas, sin tildes
     botones: list[str] = field(default_factory=list)  # respuestas para tocar (máx. 3)
     contexto: str = ""  # lo que Claude ya sabe de la tienda este turno (para revisar plazos)
@@ -922,7 +923,9 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         info = await t.arm.get_business_info(tenant_id=t.tenant_id)
         if info.qr is not None:
             t.imagen = {"image_base64": info.qr.base64, "mime_type": info.qr.mime}
-        t.vistas.append(vistas.formas_de_pago(info.metodosPago, con_qr=info.qr is not None))
+        pago = vistas.formas_de_pago(info.metodosPago, con_qr=info.qr is not None)
+        if not any(pago in v for v in t.vistas):  # el pedido recién creado ya lo trae
+            t.vistas.append(pago)
         t.vista_fija = True  # el bloque ya dice cómo pagar: el modelo no lo repite
         return {
             "metodos": [m.model_dump() for m in info.metodosPago],

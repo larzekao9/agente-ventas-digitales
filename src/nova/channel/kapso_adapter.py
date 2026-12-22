@@ -2,6 +2,7 @@
 
 import base64
 import re
+import time
 from typing import Any
 
 import httpx
@@ -20,6 +21,8 @@ _SIN_INTERNET = re.compile(
 )
 MAX_BYTES_IMAGEN = 5 * 1024 * 1024  # límite de WhatsApp para imágenes
 MAX_BYTES_VIDEO = 16 * 1024 * 1024  # límite de WhatsApp para videos MP4
+VIGENCIA_VIDEO_SEGUNDOS = 7 * 24 * 3600  # WhatsApp guarda lo subido 30 días
+_VIDEOS_SUBIDOS: dict[str, tuple[str, float]] = {}
 
 
 class KapsoAdapter:
@@ -165,6 +168,26 @@ class KapsoAdapter:
     async def _subir_imagen(self, datos: bytes, mime: str) -> str:
         """Compatibilidad: sube una imagen usando `_subir_medio`."""
         return await self._subir_medio(datos, mime, prefijo="imagen")
+
+    async def _video(self, url: str) -> dict[str, str]:
+        """El video ya subido a WhatsApp (se sube una vez y se reutiliza); si no se pudo, su link.
+
+        Subido llega al momento y en orden; por link, WhatsApp lo baja después y el texto se
+        adelanta.
+        """
+        clave = f"{self._phone_number_id}:{url}"
+        guardado = _VIDEOS_SUBIDOS.get(clave)
+        if guardado and time.monotonic() - guardado[1] < VIGENCIA_VIDEO_SEGUNDOS:
+            return {"id": guardado[0]}
+        try:
+            datos, mime = await self._bajar_video(url)
+            media_id = await self._subir_medio(datos, mime, prefijo="video")
+        except (ChannelSendError, httpx.HTTPError):
+            if _SIN_INTERNET.match(url):
+                raise
+            return {"link": url}
+        _VIDEOS_SUBIDOS[clave] = (media_id, time.monotonic())
+        return {"id": media_id}
 
     async def _imagen(
         self, *, image_url: str | None, image_base64: str | None, mime_type: str
@@ -343,11 +366,10 @@ class KapsoAdapter:
             media_id = await self._subir_medio(video_bytes, mime_type, prefijo="video")
             video_obj["id"] = media_id
         elif video_url:
-            if not self._es_simulador() and _SIN_INTERNET.match(video_url):
-                datos, mime = await self._bajar_video(video_url)
-                video_obj["id"] = await self._subir_medio(datos, mime, prefijo="video")
-            else:
+            if self._es_simulador():
                 video_obj["link"] = video_url
+            else:
+                video_obj.update(await self._video(video_url))
         else:
             raise ChannelSendError("send_video requiere video_url o video_bytes")
 
