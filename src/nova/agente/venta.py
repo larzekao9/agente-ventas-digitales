@@ -119,6 +119,19 @@ def sin_numerar(texto: str) -> str:
     return re.sub(r"^[ \t]*\d{1,2}[.)][ \t]+", "• ", texto, flags=re.M)
 
 
+def pasos_en_orden(texto: str) -> str:
+    """Pasos 1️⃣ 2️⃣ 3️⃣ siempre correlativos (el modelo a veces repite el 1️⃣), sin «1. …»."""
+    lineas, n = [], 0
+    for linea in sin_numerar(texto).split("\n"):
+        if m := re.match(r"\s*\d\ufe0f?\u20e3\s*", linea):
+            n += 1
+            linea = (f"{n}\ufe0f\u20e3 " if n < 10 else "• ") + linea[m.end() :]
+        elif linea.strip():
+            n = 0
+        lineas.append(linea)
+    return "\n".join(lineas)
+
+
 def pregunta_final(texto: str) -> str:
     halladas = _PREGUNTA.findall(texto)
     return plano(halladas[-1]) if halladas else ""

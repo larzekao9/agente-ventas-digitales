@@ -174,3 +174,39 @@ def test_ofrecer_avisar_despues_no_vende() -> None:
     dicho = "Dale. ¿Te aviso yo en un rato o me escribes vos?"
     assert venta.pregunta_floja(venta.pregunta_final(dicho))
     assert venta.sin_pregunta_floja(dicho) == "Dale."
+
+
+async def test_un_bloque_de_texto_se_pide_ordenado() -> None:
+    bloque = "Es una tarjeta que se abre como un sobre y se levanta en la pantalla. " * 4
+    ordenado = "Tenemos una 🎄\n\n*Lo que incluye*\n📸 Sus fotos\n💌 Su carta\n\n¿Cuántas quiere?"
+    claude = Claude(texto(bloque), texto(ordenado))
+    out = await turno(claude, ArmDigital(), "qué ofreces?", transcript=SALUDO)
+    assert claude.vueltas == 2
+    assert out["reply_text"] == ordenado
+
+
+async def test_la_forma_no_descarta_una_respuesta_correcta() -> None:
+    bloque = "Es una tarjeta que se abre como un sobre y se levanta en la pantalla. " * 4
+    out = await turno(
+        Claude(texto(bloque), texto(bloque)), ArmDigital(), "qué ofreces?", transcript=SALUDO
+    )
+    assert out["reply_text"].startswith("Es una tarjeta")
+
+
+async def test_no_dice_que_es_unico_en_el_pais() -> None:
+    claude = Claude(texto("Es única en Bolivia. ¿La lleva?"), texto("Lleva sus fotos. ¿La lleva?"))
+    out = await turno(claude, ArmDigital(), "esta caro", transcript=SALUDO)
+    assert "Bolivia" not in out["reply_text"]
+
+
+async def test_con_un_solo_producto_no_se_listan_categorias() -> None:
+    claude = Claude(herramienta("mostrar_categorias"), texto("Solo tarjetas 🎄 ¿Cuántas quiere?"))
+    out = await turno(claude, ArmDigital(), "qué más ofreces?", transcript=SALUDO)
+    assert "1 producto" not in out["reply_text"]
+
+
+def test_los_pasos_salen_en_orden() -> None:
+    k = "\ufe0f\u20e3"
+    assert venta.pasos_en_orden(f"*Pasos*\n1{k} Compra\n1{k} Entra\n\nListo\n1{k} Otro") == (
+        f"*Pasos*\n1{k} Compra\n2{k} Entra\n\nListo\n1{k} Otro"
+    )

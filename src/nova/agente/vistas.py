@@ -169,13 +169,18 @@ def lista_categorias(
     return texto
 
 
-def _entrega(_entrega: str, total: float, _por_cotizar: bool, unidades: int = 1) -> list[str]:
-    texto_accesos = (
-        "Recibirá 1 enlace con su PIN"
-        if unidades == 1
-        else f"Recibirá {unidades} enlaces, cada uno con su PIN"
+def ficha_digital(p: Any, *, enlace: str | None) -> str:
+    """El producto digital de un vistazo; las ventajas las cuenta el agente en viñetas."""
+    filas = [f"🎁 *{p.nombre}*", f"💰 {_precio_producto(p, cursiva_agotado=True)}"]
+    if enlace:
+        filas.append(f"👀 Ver la demo: {enlace}")
+    return "\n".join(filas)
+
+
+def _accesos(unidades: int) -> str:
+    return (
+        "🔗 1 enlace con su PIN" if unidades == 1 else f"🔗 {unidades} enlaces, cada uno con su PIN"
     )
-    return [f"*Total: {bs(total)}*", f"🔗 {texto_accesos}"]
 
 
 def resumen_carrito(
@@ -188,29 +193,28 @@ def resumen_carrito(
     nombre: str | None = None,
 ) -> str:
     """El resumen que el cliente confirma. Termina en «¿Confirma el pedido?» (botones Sí/No)."""
-    filas = ["🧾 *Resumen de su pedido*", ""]
+    filas = ["🧾 *RESUMEN DE SU PEDIDO*", ""]
     if nombre:
-        filas[1:1] = [f"👤 A nombre de: *{nombre}*", ""]
+        filas.append(f"👤 {nombre}")
     lineas_lista = list(lineas)
-    total_unidades = sum(int(ln["cantidad"]) for ln in lineas_lista)
     for ln in lineas_lista:
         cantidad, precio = int(ln["cantidad"]), float(ln["precio"])
-        desc_linea = float(ln.get("descuento") or 0)
-        if desc_linea > 0:
+        if float(ln.get("descuento") or 0) > 0:
             lista = float(ln.get("precio_lista") or precio)
             sub = float(precio * cantidad if ln.get("subtotal") is None else ln["subtotal"])
             etiq = f" ({ln['etiqueta_oferta']})" if ln.get("etiqueta_oferta") else ""
             filas.append(
-                f"• {cantidad} × {ln['nombre']} — ~{bs(lista * cantidad)}~ {bs(sub)}{etiq}"
+                f"🎁 {cantidad} × {ln['nombre']} — ~{bs(lista * cantidad)}~ {bs(sub)}{etiq}"
             )
         else:
-            filas.append(f"• {cantidad} × {ln['nombre']}")
-            filas.append(f"   {bs(precio)} c/u → {bs(precio * cantidad)}")
+            filas.append(f"🎁 {cantidad} × {ln['nombre']}")
+            if cantidad > 1 or len(lineas_lista) > 1:
+                filas.append(f"      {bs(precio)} c/u → {bs(precio * cantidad)}")
+    filas.append(_accesos(sum(int(ln["cantidad"]) for ln in lineas_lista)))
     filas.append("")
     if descuento > 0:
         filas.append(f"Ahorro: {bs(descuento)}")
-    filas.extend(_entrega(entrega, total, por_cotizar, unidades=total_unidades))
-    filas.extend(["", "¿Confirma el pedido?"])
+    filas.extend([f"💰 *Total: {bs(total)}*", "", "¿Confirma el pedido?"])
     return "\n".join(filas)
 
 
@@ -224,34 +228,34 @@ def pedido_creado(
     descuento: float = 0.0,
     nombre: str | None = None,
 ) -> str:
-    filas = [f"✅ *Pedido {codigo} registrado*", ""]
+    filas = [f"✅ *PEDIDO {codigo} REGISTRADO*", ""]
     if nombre:
-        filas[1:1] = [f"👤 A nombre de: *{nombre}*", ""]
-    items_lista = list(items)
-    total_unidades = sum(int(i.cantidad) for i in items_lista)
-    for i in items_lista:
-        desc_linea = float(getattr(i, "descuento_bs", 0) or 0)
-        if desc_linea > 0:
-            cant = int(i.cantidad)
+        filas.append(f"👤 {nombre}")
+    for i in items:
+        cant = int(i.cantidad)
+        if float(getattr(i, "descuento_bs", 0) or 0) > 0:
             lista = float(getattr(i, "precio_lista_bs", None) or i.precio_unitario_bs)
             oferta = getattr(i, "oferta", None)
             etiq = f" ({oferta.etiqueta})" if oferta else ""
-            filas.append(f"• {cant} × {i.nombre} — ~{bs(lista * cant)}~ {bs(i.subtotal_bs)}{etiq}")
+            filas.append(f"🎁 {cant} × {i.nombre} — ~{bs(lista * cant)}~ {bs(i.subtotal_bs)}{etiq}")
         else:
-            filas.append(f"• {int(i.cantidad)} × {i.nombre}")
-    filas.append("")
+            filas.append(f"🎁 {cant} × {i.nombre}")
     if descuento > 0:
         filas.append(f"Ahorro: {bs(descuento)}")
-    filas.extend(_entrega(entrega, total, por_cotizar, unidades=total_unidades))
+    filas.append(f"💰 *Total: {bs(total)}*")
     return "\n".join(filas)
 
 
 def formas_de_pago(metodos: Iterable[Any], *, con_qr: bool) -> str:
-    filas = ["💳 *Cómo pagar*"]
-    for m in metodos:
-        filas.append(f"• *{m.nombre}*: {m.detalle}")
+    """Los pasos para pagar, uno por línea."""
+    filas = ["💳 *CÓMO PAGAR*", ""]
+    filas.extend(f"• *{m.nombre}*: {m.detalle}" for m in metodos)
+    filas.append("")
+    pasos = ["Mándeme aquí la foto del comprobante"]
     if con_qr:
-        filas.append("Le envío el QR en esta imagen.")
-        filas.append("El QR no trae el monto: al pagar, escriba el total exacto de su pedido.")
-    filas.append("Cuando pague, mándeme por aquí la foto del comprobante y una persona lo valida.")
+        pasos = ["Escanee el QR de esta imagen", "Escriba el total exacto de su pedido", *pasos]
+    else:
+        pasos = ["Pague el total exacto de su pedido", *pasos]
+    filas.extend(f"{n}\ufe0f\u20e3 {paso}" for n, paso in enumerate(pasos, start=1))
+    filas.extend(["", "🔎 Una persona lo valida y le confirma por este chat."])
     return "\n".join(filas)

@@ -53,7 +53,7 @@ def test_herramientas_y_vistas_sin_delivery_recojo_ni_stock() -> None:
         False,
         nombre="Ana",
     )
-    assert "Recibirá 2 enlaces, cada uno con su PIN" in resumen
+    assert "2 enlaces, cada uno con su PIN" in resumen
     plano = resumen.lower()
     assert "delivery" not in plano
     assert "recojo" not in plano

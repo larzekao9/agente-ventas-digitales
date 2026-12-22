@@ -367,9 +367,8 @@ async def _enviar_entrega(
         raise ChannelSendError("El acceso ya no está disponible (anulado, recibido o vencido)")
     partes = [f"🎁 *{ent.producto}*" + (f" ({ent.unidad} de {ent.de})" if ent.de > 1 else "")]
     if ent.enlace:
-        partes.append(f"Enlace: {ent.enlace}")
-    partes.append(f"PIN: *{ent.pin}*")
-    partes.append("El PIN es personal. Guarde este mensaje.")
+        partes.extend(["", "🔗 *Su enlace:*", str(ent.enlace)])
+    partes.extend(["", f"🔐 PIN: *{ent.pin}*", "", "_El PIN es personal. Guarde este mensaje._"])
     externo = await adapter.send_text(recipient=recipient, text="\n".join(partes))
     try:
         await arm.confirm_delivery(

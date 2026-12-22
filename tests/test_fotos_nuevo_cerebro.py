@@ -530,7 +530,8 @@ async def test_comprobante_sin_pregunta_se_registra_sin_llamar_a_claude() -> Non
     assert claude.vueltas == 0
     assert len(arm.comprobantes) == 1
     assert out["reply_text"] == (
-        "Recibí su comprobante de su pedido P-0100 por Bs 43,00. "
-        "Una persona del equipo lo revisa y le confirma el pago por aquí."
+        "📩 *COMPROBANTE RECIBIDO*\n\n"
+        "Recibí su comprobante de su pedido P-0100 por Bs 43,00.\n\n"
+        "🔎 Una persona del equipo lo revisa y le confirma el pago por aquí."
     )
     assert out["commerce_action"] == "receipt_registered"

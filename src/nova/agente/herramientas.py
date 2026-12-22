@@ -648,18 +648,25 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         if faltan := [i for i in elegidos if i not in cat]:
             return {"error": f"No existen: {', '.join(faltan)}. Usa solo ids del catálogo."}
         productos = [cat[i] for i in elegidos[: vistas.MAX_EN_LISTA]]
-        t.vistas.append(
-            vistas.mostrar(productos, enlace_tienda=t.enlace_tienda, ya_enviados=t.enlaces_previos)
-        )
+        if len(productos) == 1 and hasattr(t.arm, "product_media"):
+            enlace = vistas.enlace_para(productos, t.enlace_tienda)
+            t.vistas.append(vistas.ficha_digital(productos[0], enlace=enlace))
+        else:
+            t.vistas.append(
+                vistas.mostrar(
+                    productos, enlace_tienda=t.enlace_tienda, ya_enviados=t.enlaces_previos
+                )
+            )
         t.mostrados.extend(p.id for p in productos)
         if len(productos) == 1 and t.imagen is None and (foto := vistas.url(productos[0].foto)):
             t.imagen = {"image_url": foto}
         return {"mostrado": [p.id for p in productos], "nota": _YA_LO_VE}
 
     if nombre == "mostrar_categorias":
-        grupos = catalogo.por_categoria(
-            await t.arm.search_catalog(tenant_id=t.tenant_id, query=None)
-        )
+        todos = await t.arm.search_catalog(tenant_id=t.tenant_id, query=None)
+        if len(todos) == 1:
+            return {"nota": f"Solo hay un producto: {todos[0].nombre}. Preséntalo tú."}
+        grupos = catalogo.por_categoria(todos)
         t.vistas.append(
             vistas.lista_categorias(
                 grupos, enlace_tienda=t.enlace_tienda, ya_enviados=t.enlaces_previos

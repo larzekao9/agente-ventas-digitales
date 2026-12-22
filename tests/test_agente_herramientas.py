@@ -399,7 +399,7 @@ async def test_el_codigo_del_pedido_siempre_llega_al_cliente() -> None:
         "sí",
         {"pending_cart": primero["pending_cart"]},
     )
-    assert "*Pedido P-0100 registrado*" in out["reply_text"]
+    assert "*PEDIDO P-0100 REGISTRADO*" in out["reply_text"]
 
 
 async def test_no_dice_que_modelo_es() -> None:
@@ -923,8 +923,8 @@ async def test_al_confirmar_muestra_el_pedido_y_como_pagar_con_el_qr() -> None:
     )
     respuesta = out["reply_text"]
     assert respuesta.startswith("¡Listo, gracias por su compra!")
-    assert "✅ *Pedido P-0100 registrado*" in respuesta and "💳 *Cómo pagar*" in respuesta
-    assert "Le envío el QR en esta imagen." in respuesta
+    assert "✅ *PEDIDO P-0100 REGISTRADO*" in respuesta and "💳 *CÓMO PAGAR*" in respuesta
+    assert "Escanee el QR de esta imagen" in respuesta
     assert out["outbound_image"] == {"image_base64": "QUJD", "mime_type": "image/png"}
 
 
@@ -1024,7 +1024,7 @@ async def test_el_nombre_que_dio_el_cliente_va_al_resumen_al_arm_y_a_la_memoria(
         arm,
         "la llave y el teflón, recojo, a nombre de Luis Angel",
     )
-    assert "A nombre de: *Luis Angel*" in primero["reply_text"]
+    assert "👤 Luis Angel" in primero["reply_text"]
     out = await turno(
         Claude(herramienta("confirmar_pedido"), texto("¡Listo!")),
         arm,
