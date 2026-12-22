@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+import weakref
 from typing import Any, Literal, Protocol
 
 import anthropic
@@ -294,6 +295,11 @@ class HostedGateway(OllamaGateway):
 _JSON_ONLY = "Responde SOLO con el objeto JSON pedido, sin texto antes ni después."
 
 
+_CUPOS_CLAUDE: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 class AnthropicGateway(OllamaGateway):
     """Chat con Claude por la librería oficial. Los embeddings siguen en Ollama."""
 
@@ -306,7 +312,16 @@ class AnthropicGateway(OllamaGateway):
     ) -> None:
         super().__init__(settings, client=client)
         self._claude = claude
-        self._slots = asyncio.Semaphore(max(1, self._settings.anthropic_max_concurrent))
+
+    @property
+    def _slots(self) -> asyncio.Semaphore:
+        """El tope es de todo el proceso: cada turno crea su propio gateway."""
+        bucle = asyncio.get_running_loop()
+        if bucle not in _CUPOS_CLAUDE:
+            _CUPOS_CLAUDE[bucle] = asyncio.Semaphore(
+                max(1, self._settings.anthropic_max_concurrent)
+            )
+        return _CUPOS_CLAUDE[bucle]
 
     def _claude_client(self) -> anthropic.AsyncAnthropic:
         if self._claude is None:

@@ -51,6 +51,7 @@ from nova.ops.degradation import DegradationMode
 from nova.ops.observability import TurnTraceInput, get_emergency_mode, record_turn_trace
 from nova.ops.token_meter import TokenMeter
 from nova.ops.turn_stats import step, track_turn
+from nova.orchestration.fila import la_fila
 from nova.orchestration.graph import make_thread_id, open_postgres_graph, run_agent_turn
 from nova.security.handoff import escalate_conversation_to_human, is_conversation_in_handoff
 from nova.security.molestia import (
@@ -338,15 +339,13 @@ async def process_conversation_turn(
             settings, tenant_id=tenant_id, conversation_db_id=conversation_db_id, chat_id=chat_id
         )
 
-    async with (
-        open_postgres_graph(
-            gateway=meter,
-            settings=settings,
-            enable_rag=resolved_rag,
-            arm=resolved_arm,
-        ) as graph,
-        get_db_connection(settings, register_pgvector=False) as conn,
-    ):
+    def _abrir_grafo() -> Any:
+        # Solo cuando hace falta: abre otra conexión y el cerebro con herramientas no lo usa.
+        return open_postgres_graph(
+            gateway=meter, settings=settings, enable_rag=resolved_rag, arm=resolved_arm
+        )
+
+    async with get_db_connection(settings, register_pgvector=False) as conn:
         async with conn.cursor() as cur:
             if conversation_db_id is not None:
                 await cur.execute(
@@ -539,8 +538,11 @@ async def process_conversation_turn(
             ).strip()
             if memory_turn.forget:
                 turn_context, transcript, related_past = "", [], []
-                if graph.checkpointer and not isinstance(graph.checkpointer, bool):
-                    await graph.checkpointer.adelete_thread(make_thread_id(tenant_id, conv_db_id))
+                async with _abrir_grafo() as graph:
+                    if graph.checkpointer and not isinstance(graph.checkpointer, bool):
+                        await graph.checkpointer.adelete_thread(
+                            make_thread_id(tenant_id, conv_db_id)
+                        )
 
             _emit("agent_start")
             t0 = time.perf_counter()
@@ -619,31 +621,32 @@ async def process_conversation_turn(
                     # El cerebro anterior habla de recojo y delivery: aquí no atiende nunca.
                     turn_out = _pasar_por_falla(settings, "cerebro_no_disponible")
                 if turn_out is None:
-                    turn_out = await run_agent_turn(
-                        graph,
-                        tenant_id=tenant_id,
-                        conversation_id=conv_db_id,
-                        customer_id=cust_db_id,
-                        user_input=memory_turn.text,
-                        button_reply_id=btn_id,
-                        has_image=has_img,
-                        media_storage_key=media_storage_key,
-                        degradation_mode=live_mode.value,
-                        resource_id=arm_resource_id,
-                        message_id=next(
-                            (
-                                str(m["external_message_id"])
-                                for m in reversed(batch_rows)
-                                if m.get("external_message_id")
+                    async with _abrir_grafo() as graph:
+                        turn_out = await run_agent_turn(
+                            graph,
+                            tenant_id=tenant_id,
+                            conversation_id=conv_db_id,
+                            customer_id=cust_db_id,
+                            user_input=memory_turn.text,
+                            button_reply_id=btn_id,
+                            has_image=has_img,
+                            media_storage_key=media_storage_key,
+                            degradation_mode=live_mode.value,
+                            resource_id=arm_resource_id,
+                            message_id=next(
+                                (
+                                    str(m["external_message_id"])
+                                    for m in reversed(batch_rows)
+                                    if m.get("external_message_id")
+                                ),
+                                None,
                             ),
-                            None,
-                        ),
-                        customer_context=turn_context,
-                        transcript=transcript,
-                        related_past=related_past,
-                        topic_state=memory_turn.topic.as_state(),
-                        topic_notice=memory_turn.notice,
-                    )
+                            customer_context=turn_context,
+                            transcript=transcript,
+                            related_past=related_past,
+                            topic_state=memory_turn.topic.as_state(),
+                            topic_notice=memory_turn.notice,
+                        )
             # Se confirma junto con la respuesta: o quedan las dos o ninguna.
             remembered_reply = await store_memory(
                 conn, memory_turn, turn_out, source_inbox_id=int(str(batch_rows[-1]["id"]))
@@ -809,15 +812,28 @@ async def process_webhook_turn(
 ) -> dict[str, Any] | None:
     """Tarea en segundo plano disparada por `POST /webhooks/kapso`."""
     settings = get_settings()
+    fila = la_fila(settings.turnos_a_la_vez)
+    clave = (tenant_id, conversation_db_id)
+    if not fila.anotar(clave):
+        return None
     try:
-        return await process_conversation_turn(
-            settings=settings,
-            tenant_id=tenant_id,
-            conversation_db_id=conversation_db_id,
-            gateway=gateway,
-            arm=arm,
-            adapter=adapter,
-        )
+        # Se espera a que termine de escribir antes de ocupar un cupo.
+        try:
+            await wait_for_quiet(
+                settings, tenant_id=tenant_id, conversation_db_id=conversation_db_id, chat_id=None
+            )
+        except BaseException:
+            fila.borrar(clave)
+            raise
+        async with fila.turno(clave):
+            return await process_conversation_turn(
+                settings=settings,
+                tenant_id=tenant_id,
+                conversation_db_id=conversation_db_id,
+                gateway=gateway,
+                arm=arm,
+                adapter=adapter,
+            )
     except Exception as exc:  # noqa: BLE001 - el mensaje queda recuperable en inbox/outbox
         logger.error(
             "webhook_turn_processing_failed",
@@ -826,6 +842,45 @@ async def process_webhook_turn(
             error=str(exc),
         )
         return None
+
+
+MAX_RESCATES = 3
+
+
+async def rescatar_pendientes(settings: Settings, intentos: dict[tuple[str, int], int]) -> int:
+    """Atiende los mensajes que quedaron sin respuesta (una caída de la base, un reinicio).
+
+    `intentos` evita insistir sin fin con un mensaje que siempre falla: la clave lleva el último
+    mensaje, así uno nuevo del mismo cliente vuelve a tener sus intentos.
+    """
+    async with get_db_connection(settings, register_pgvector=False) as conn, conn.cursor() as cur:
+        await cur.execute(
+            """
+            SELECT tenant_id, conversation_id, MAX(id) AS ultimo
+            FROM inbox_messages WHERE status = 'pending'
+            GROUP BY tenant_id, conversation_id
+            HAVING MAX(created_at) < now() - interval '45 seconds'
+            ORDER BY MIN(created_at) LIMIT 200
+            """
+        )
+        filas = await cur.fetchall()
+    fila = la_fila(settings.turnos_a_la_vez)
+    tareas = []
+    vistos = set()
+    for r in filas:
+        tenant, conv = str(r["tenant_id"]), int(str(r["conversation_id"]))
+        marca = (tenant, int(str(r["ultimo"])))
+        vistos.add(marca)
+        if fila.ocupada((tenant, conv)) or intentos.get(marca, 0) >= MAX_RESCATES:
+            continue
+        intentos[marca] = intentos.get(marca, 0) + 1
+        tareas.append(process_webhook_turn(tenant_id=tenant, conversation_db_id=conv))
+    for vieja in set(intentos) - vistos:
+        del intentos[vieja]
+    if tareas:
+        logger.warning("mensajes_rescatados", conversaciones=len(tareas))
+        await asyncio.gather(*tareas)
+    return len(tareas)
 
 
 async def recover_pending_inbox_conversations(

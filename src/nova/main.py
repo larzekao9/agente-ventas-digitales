@@ -14,21 +14,25 @@ from nova.channel.arm_inbox_router import router as arm_inbox_router
 from nova.channel.outbox_worker import run_outbox_worker, worker_enabled
 from nova.channel.webhook_router import router as webhook_router
 from nova.config import Settings, get_settings
-from nova.infra.db import get_db_connection
+from nova.infra.db import abrir_pool, cerrar_pool, get_db_connection
 from nova.memory.long_term import purge_expired
 from nova.ops.ops_router import router as ops_router
-from nova.orchestration.turn_service import recover_pending_inbox_conversations
+from nova.orchestration.turn_service import rescatar_pendientes
 
 logger = structlog.get_logger(__name__)
 
 
-async def _startup_recover_pending(settings: Settings) -> None:
-    try:
-        recovered = await recover_pending_inbox_conversations(settings)
-        if recovered:
-            logger.info("startup_inbox_recovered", conversations=recovered)
-    except Exception as exc:  # noqa: BLE001 - no bloquear arranque si la BD no está lista aún
-        logger.warning("startup_inbox_recovery_skipped", error=str(exc))
+async def _rescatar(settings: Settings) -> None:
+    """Al arrancar y cada poco: nadie se queda sin respuesta por una falla pasajera."""
+    intentos: dict[tuple[str, int], int] = {}
+    while True:
+        try:
+            await rescatar_pendientes(settings, intentos)
+        except Exception as exc:  # noqa: BLE001 - se reintenta en la siguiente vuelta
+            logger.warning("rescate_fallo", error=str(exc)[:200])
+        if settings.recuperar_cada_segundos <= 0:
+            return
+        await asyncio.sleep(settings.recuperar_cada_segundos)
 
 
 async def _expire_memory(settings: Settings) -> None:
@@ -81,7 +85,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        task = asyncio.create_task(_startup_recover_pending(cfg))
+        await abrir_pool(cfg)
+        task = asyncio.create_task(_rescatar(cfg))
         expiry = asyncio.create_task(_expire_memory(cfg))
         outbox = asyncio.create_task(run_outbox_worker(cfg)) if worker_enabled(cfg) else None
         try:
@@ -92,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 outbox.cancel()
             if not task.done():
                 task.cancel()
+            await cerrar_pool()
 
     application = FastAPI(
         title="Nova - Agente WhatsApp",

@@ -53,7 +53,15 @@ class Settings(BaseSettings):
     # Vacío = api.anthropic.com. Con un router compatible: su dirección sin «/v1» (el SDK la añade).
     anthropic_base_url: str = ""
     # Peticiones a Claude a la vez (los routers suelen limitarlas; con más responden 429).
-    anthropic_max_concurrent: int = 3
+    anthropic_max_concurrent: int = 10
+    # Clientes que se atienden a la vez; los demás esperan en la fila. Cada uno usa una conexión.
+    turnos_a_la_vez: int = Field(default=10, ge=1)
+    # Tope de conexiones a PostgreSQL. Debe superar a `turnos_a_la_vez`: el resto es para recibir
+    # mensajes y enviar respuestas aunque la fila esté llena.
+    db_pool_max: int = Field(default=14, ge=2)
+    db_pool_wait_seconds: float = Field(default=20.0, gt=0.0)
+    # Cada cuánto se buscan mensajes que quedaron sin atender (0 = apagado).
+    recuperar_cada_segundos: float = Field(default=30.0, ge=0.0)
     # Cerebro del agente: solo «herramientas» con MODEL_PROVIDER=anthropic para productos digitales.
     agent_mode: Literal["actual", "herramientas"] = "herramientas"
     # Trato al cliente en las respuestas del cerebro con herramientas.
