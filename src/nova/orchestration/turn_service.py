@@ -27,6 +27,7 @@ from nova.channel.escribiendo import escribiendo
 from nova.channel.inbound import GREETING, NOTICES, build_turn
 from nova.channel.kapso_adapter import KapsoAdapter
 from nova.channel.models import ChannelAdapter
+from nova.channel.splitting import MAX_CAPTION
 from nova.channel.tenants import arm_key_for_tenant, settings_for_tenant
 from nova.channel.transcribe import transcribe_audio
 from nova.config import Settings, get_settings
@@ -193,6 +194,34 @@ async def _last_reply_text(conn: Any, *, tenant_id: str, conversation_id: int) -
     return str(payload.get("text") or payload.get("caption") or "")
 
 
+def _imagen_con_texto(texto: str, imagen: dict[str, Any]) -> dict[str, Any] | None:
+    """Una sola imagen lleva el texto de pie: un mensaje, con la foto entera y grande.
+
+    Sin botones: con ellos WhatsApp la pone de encabezado y la recorta (el QR no se podría leer).
+    """
+    fotos = imagen.get("fotos") or []
+    if len(fotos) != 1:
+        return None
+    foto = fotos[0]
+    pie = str(foto.get("caption") or "")
+    # El del QR dice de qué pedido es y cuánto; el nombre de una foto solo sirve para no repetirla.
+    caption = f"{pie}\n\n{texto}".strip() if foto.get("image_base64") else texto
+    if not texto or len(caption) > MAX_CAPTION:
+        return None
+    return {
+        "delivery_mode": "image",
+        "payload": {
+            "image_base64": foto.get("image_base64"),
+            "image_url": foto.get("image_url"),
+            "mime_type": foto.get("mime_type") or "image/png",
+            "caption": caption,
+            **({} if foto.get("image_base64") else {"foto": pie}),
+        },
+        "fallback_template_name": "nova_seguimiento_general",
+        "fallback_template_params": [texto[:100]],
+    }
+
+
 def reply_payload(reply_text: str, turn_out: dict[str, Any]) -> dict[str, Any]:
     """Cómo sale la respuesta: lista para tocar, botones (con foto arriba), imagen o texto."""
     imagen = turn_out.get("outbound_image")
@@ -211,6 +240,8 @@ def reply_payload(reply_text: str, turn_out: dict[str, Any]) -> dict[str, Any]:
                 "despues": {"modo": siguen["delivery_mode"], "payload": siguen["payload"]},
             },
         }
+    if isinstance(imagen, dict) and (uno := _imagen_con_texto(reply_text, imagen)):
+        return uno
     if isinstance(imagen, dict) and imagen.get("fotos"):
         siguen = reply_payload(reply_text, {**turn_out, "outbound_image": None})
         return {

@@ -41,7 +41,7 @@ _EXAGERA = re.compile(
     r"para siempre|(llega|recibe|entrega)\w* (al instante|de inmediato|en segundos))\b"
 )
 MAX_LINEA = 220  # más que esto en una sola línea se ve como un bloque en el celular
-MAX_TEXTO_VENTA = 600  # al vender hablan las imágenes; el texto acompaña
+MAX_TEXTO_VENTA = 350  # al vender hablan las imágenes; el texto acompaña
 MAX_FOTO_BYTES = 5 * 1024 * 1024
 VERSION = "herramientas:v2"
 RESPALDO = (
@@ -93,33 +93,20 @@ Cómo vendes (lo más importante):
   opciones para «ver» cosas.
 
 Cómo se ven tus mensajes (que se entiendan de un vistazo):
-- CORTO: 2 a 4 líneas casi siempre, y nunca más de 400 caracteres. Máximo 3 viñetas, de pocas
-  palabras. Si hay más que contar, que lo cuenten las fotos.
-- NUNCA mandes un bloque de texto corrido. Si explicas algo (qué es, cómo funciona, qué incluye,
-  una política), ordénalo así:
-  una frase que responde directo,
-  línea en blanco,
-  (si toca) el párrafo emotivo y otra línea en blanco,
-  *Un título corto en negrita*
-  viñetas, una idea por línea, cada una empezando con un emoji que ayude a entenderla,
-  línea en blanco,
-  y al final, sola en su línea, la pregunta que lleva a comprar.
-- Resalta con *negrita* solo la palabra clave. Entre bloque y bloque deja una línea en blanco.
-- Si es una secuencia de pasos, una línea por paso con 1️⃣ 2️⃣ 3️⃣.
-- Cada viñeta es un dato que está en el catálogo o en una herramienta: no agregues ventajas tuyas.
-- Una respuesta simple («¿a nombre de quién va?») va en una o dos líneas, sin título ni viñetas.
-- Ejemplo de forma (los datos salen siempre del catálogo, no de aquí):
-  «Por ahora tenemos un solo producto, pero con mucho cariño adentro 🎄
-
-  ❤️ *No importa la distancia*: esta Navidad puede sorprender a esa persona especial con algo
-  hecho por usted.
-
-  *Lo que puede ponerle*
-  📸 Sus fotos
-  💌 Una carta con su mensaje
-  🎵 Un villancico
+- La IMAGEN es el mensaje y tu texto es su pie de foto: 1 a 3 líneas, máximo 200 caracteres, con
+  una sola idea y la pregunta. No cuentes con palabras lo que la foto o el video ya enseñan.
+- Viñetas solo si preguntan qué trae o qué incluye: máximo 3, de 2 a 4 palabras, con un emoji.
+- Si es una secuencia de pasos, una línea por paso con 1️⃣ 2️⃣ 3️⃣, máximo 3 y de pocas palabras.
+- Solo una política, un reclamo o un problema se explican completos, en líneas cortas.
+- Resalta con *negrita* solo la palabra clave. La pregunta final va sola en su línea.
+- Todo dato está en el catálogo o en una herramienta: no agregues ventajas tuyas.
+- Ejemplos de largo (los datos salen siempre del catálogo, no de aquí):
+  «Así la abre ella en su celular ❤️ *aunque estén lejos*.
 
   ¿Cuántas le preparo?»
+  «Cuesta Bs 20,00 y lleva *sus fotos y su carta* 💌
+
+  ¿Cuántas quiere?»
 
 Cómo trabajas:
 - Si necesitas varias herramientas, pídelas todas juntas en la misma vuelta, no una por una.
@@ -542,14 +529,12 @@ _MOTIVOS = {
         "Convence solo con lo que dice la descripción del producto"
     ),
     "texto_apretado": (
-        "mandaste un bloque de texto corrido, difícil de leer; di lo mismo ordenado: una frase "
-        "que responde, línea en blanco, el toque emotivo en 1 o 2 frases (si "
-        "vendes), un título corto en *negrita*, viñetas con emoji (una idea "
-        "por línea), línea en blanco y la pregunta final sola"
+        "mandaste un bloque de texto corrido, difícil de leer; di lo mismo en menos de 200 "
+        "caracteres: una frase corta que responde, línea en blanco y la pregunta final sola"
     ),
     "texto_largo": (
-        "escribiste demasiado; las fotos ya lo muestran. Di lo mismo en menos de 400 caracteres: "
-        "una frase que responde, máximo 3 viñetas cortas y la pregunta final"
+        "escribiste demasiado; las fotos ya lo muestran. Di lo mismo en menos de 200 caracteres: "
+        "una frase que responde y la pregunta final"
     ),
     "productos_sin_vista": (
         "escribiste tú un producto con su precio; muéstralo con `mostrar_productos` (el sistema "
@@ -756,7 +741,10 @@ def _revisar(texto: str, t: Turno, permitido: str) -> list[str]:
     }
     nada_armado = not otras & set(t.usadas) and not _OTRA_GESTION.search(plano)
     sin_armar = "?" in texto and sin_carrito and nada_armado
-    if sin_armar and _PIDE_CONFIRMAR.search(plano) and _CON_TOTAL.search(plano):
+    inventado = sin_armar and _PIDE_CONFIRMAR.search(plano) and _CON_TOTAL.search(plano)
+    # Copiar el resumen de más arriba con un dato cambiado deja el pedido como estaba.
+    copiado = "resumen de su pedido" in plano and not t.resumen_nuevo
+    if inventado or copiado:
         promesas.append("resumen_sin_armar")
     return [*([] if revision.ok else revision.violations), *promesas]
 
@@ -870,11 +858,11 @@ async def _abrir_venta(t: Turno, transcript: list[dict[str, str]]) -> str:
         + (" y pone la ficha con el precio dentro de él" if not t.pedidos_abiertos else "")
         + ". No llames a `mostrar_material` ni a `mostrar_productos`, no repitas la ficha ni el "
         "precio y no anuncies el video. Escribe en este orden, con una línea en "
-        "blanco entre partes: un saludo que responda a lo que dijo; un párrafo emotivo de 1 o 2 "
-        "frases sobre regalárselo a alguien querido (también si ya es cliente), a partir de esta "
+        "blanco entre partes: un saludo corto que responda a lo que dijo; una sola frase emotiva "
+        "sobre regalárselo a alguien querido (también si ya es cliente), a partir de esta "
         f"idea: «{venta.idea_emotiva(t.message_id)}»; "
-        "presenta en 2 o 3 viñetas cortas con emoji lo mejor del producto (sin repetir su "
-        "nombre ni ponerles título) y termina con el siguiente paso de la compra."
+        "y la pregunta con el siguiente paso de la compra. Nada más: sin viñetas ni lista de "
+        "lo que trae, porque el video ya lo muestra."
     )
 
 
@@ -973,20 +961,15 @@ def _sumar_foto(t: Turno, foto: dict[str, Any]) -> None:
 
 async def _acompanar_con_foto(t: Turno, texto: str, transcript: list[dict[str, str]]) -> None:
     """Toda respuesta de venta lleva una foto que el cliente todavía no vio, o el QR."""
-    solo_video = bool((t.imagen or {}).get("video_url"))
     if (
         not _se_puede_acompanar(t)
         or t.qr_empujado
-        or (t.imagen and not solo_video)
+        or t.imagen
         or any("Demo interactiva" in v for v in t.vistas)
         or venta.pide_nombre(texto)
     ):
         return
-    vistas_antes = {
-        _plano(m["content"]).strip().removeprefix("[envio una foto: ").removesuffix("]")
-        for m in transcript
-        if m["role"] == "assistant"
-    }
+    dicho = "\n".join(_plano(m["content"]) for m in transcript if m["role"] == "assistant")
     with contextlib.suppress(Exception):  # sin foto la respuesta igual sirve
         material = await t.arm.product_media(  # type: ignore[attr-defined]
             tenant_id=t.tenant_id, product_id=_en_venta(t)
@@ -994,7 +977,7 @@ async def _acompanar_con_foto(t: Turno, texto: str, transcript: list[dict[str, s
         for m in material.medios:
             nombre = venta.tema_de(m.texto)[1] if m.tipo == "imagen" else ""
             # Sin nombre no se sabría si ya la vio.
-            if nombre and _plano(nombre) not in vistas_antes:
+            if nombre and f"[envio una foto: {_plano(nombre)}]" not in dicho:
                 _sumar_foto(t, {"image_url": str(m.url), "mime_type": m.mime, "caption": nombre})
                 return
 

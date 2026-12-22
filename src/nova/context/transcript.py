@@ -39,16 +39,17 @@ async def load_transcript(
     async with conn.cursor() as cur:
         await cur.execute(
             """
-            SELECT role, kind, body, author_role FROM (
+            SELECT role, kind, body, author_role, foto FROM (
                 SELECT 'user' AS role, message_type AS kind, text_body AS body,
-                       'customer' AS author_role, created_at, id, 0 AS side
+                       'customer' AS author_role, created_at, id, 0 AS side,
+                       NULL AS foto
                 FROM inbox_messages
                 WHERE tenant_id = %(tenant)s AND conversation_id = %(conv)s
                   AND message_type <> 'reaction' AND NOT (id = ANY(%(skip)s))
                 UNION ALL
                 SELECT 'assistant', delivery_mode,
                        COALESCE(payload_json->>'text', payload_json->>'caption'),
-                       author_role, created_at, id, 1
+                       author_role, created_at, id, 1, payload_json->>'foto'
                 FROM outbox_messages
                 WHERE tenant_id = %(tenant)s AND conversation_id = %(conv)s
                   AND status <> 'failed'
@@ -84,6 +85,8 @@ async def load_transcript(
         ):
             # Suelto, el agente lo tomaba por texto suyo y lo copiaba en sus respuestas.
             body = f"[envió una foto: {body}]"
+        elif row.get("foto"):
+            body = f"[envió una foto: {row['foto']}]\n{body}"
         if body:
             masked = mask_pii(body)
             if str(row["role"]) == "assistant" and str(row.get("author_role") or "") == "human":

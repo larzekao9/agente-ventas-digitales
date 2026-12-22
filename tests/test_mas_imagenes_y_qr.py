@@ -31,7 +31,9 @@ async def test_una_pregunta_cualquiera_se_responde_con_foto() -> None:
         "cuánto cuesta?",
         transcript=SALUDO,
     )
-    assert [m for m, _ in enviados(out)] == ["image", "buttons"]
+    [(modo, payload)] = enviados(out)  # foto y texto en un solo mensaje
+    assert modo == "image" and payload["foto"] == "Todas las tarjetas"
+    assert payload["caption"].startswith("Cuesta Bs 20,00")
     assert fotos(out)[0]["caption"] == "Todas las tarjetas"
 
 
@@ -43,9 +45,9 @@ async def test_la_siguiente_foto_es_otra() -> None:
     assert fotos(out)[0]["caption"] == "Santa Cruz"
 
 
-async def test_el_primer_hola_lleva_video_foto_y_texto() -> None:
+async def test_el_primer_hola_lleva_video_y_texto_con_botones() -> None:
     out = await turno(Claude(texto("¡Hola!")), ArmConTemas(), "Hola")
-    assert [m for m, _ in enviados(out)] == ["video", "image", "buttons"]
+    assert [m for m, _ in enviados(out)] == ["video", "buttons"]
 
 
 async def test_pedir_fotos_manda_todos_los_escenarios() -> None:
@@ -230,3 +232,12 @@ async def test_con_pedido_por_pagar_no_pregunta_cuantas() -> None:
     )
     assert "Cuántas" not in out["reply_text"] and "comprobante?" in out["reply_text"]
     assert out["reply_buttons"] == []
+
+
+async def test_el_qr_y_el_texto_van_en_un_solo_mensaje() -> None:
+    out = await turno(
+        Claude(texto("Es fácil.")), ArmPorPagar(), "es difícil?", transcript=charla("¡Hola!")
+    )
+    [(modo, payload)] = enviados(out)
+    assert modo == "image" and payload["image_base64"] == "QUJD"
+    assert payload["caption"].startswith(PIE) and "Es fácil." in payload["caption"]
