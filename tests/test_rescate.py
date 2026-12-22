@@ -1,4 +1,4 @@
-"""Pruebas de Fase 1 (PLAN_ATENCION_ROBUSTA.md): rescate, ancla, referencias y redacción."""
+"""Pruebas de rescate, ancla, referencias y redacción."""
 
 from __future__ import annotations
 
@@ -244,7 +244,7 @@ def test_ensure_not_repeated_always_changes_reply() -> None:
 
 
 async def test_stress_conversation_never_repeats_and_always_has_next_step() -> None:
-    """Charla de criterio de cierre de Fase 1 (PLAN_ATENCION_ROBUSTA.md)."""
+    """Charla larga de prueba: nunca repite respuesta y siempre deja un siguiente paso."""
     graph = build_nova_graph(
         gateway=_FallbackStubGateway(),  # type: ignore[arg-type]
         checkpointer=MemorySaver(),

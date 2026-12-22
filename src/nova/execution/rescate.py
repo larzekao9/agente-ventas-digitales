@@ -1,4 +1,4 @@
-"""Fase 1 (PLAN_ATENCION_ROBUSTA.md): punto seguro, escalera de rescate y referencias.
+"""Punto seguro, escalera de rescate y referencias de la conversación.
 
 Reglas estrictas:
 1. Nunca se envía dos veces seguidas la misma respuesta.

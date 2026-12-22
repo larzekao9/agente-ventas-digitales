@@ -1,4 +1,4 @@
-"""Pruebas de Fase 2 (PLAN_ATENCION_ROBUSTA.md): caché estática, ARM caído y errores de contrato."""
+"""Pruebas de resiliencia: caché estática, sistema caído y errores de contrato."""
 
 from __future__ import annotations
 
@@ -140,7 +140,7 @@ def test_static_cache_strips_payment_accounts_and_qr_and_respects_ttl() -> None:
 
 
 async def test_arm_down_serves_cached_hours_and_policies_never_payments_and_resumes() -> None:
-    """Criterio de cierre de Fase 2 (PLAN_ATENCION_ROBUSTA.md)."""
+    """Con el sistema caído sirve horarios/políticas en caché, nunca pagos, y retoma al volver."""
     clear_static_cache()
     arm = _ToggleArm()
     graph = build_nova_graph(
