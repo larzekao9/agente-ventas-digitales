@@ -2,7 +2,7 @@
 # Publica lo último de agente-ventas (repositorio privado, con llave de solo lectura).
 # Si algo falla (pruebas o arranque), restaura la versión anterior.
 set -euo pipefail
-REPO="${AGENTE_REPO:-git@github.com:larzekao9/agente-ventas.git}"
+REPO="${AGENTE_REPO:-git@github.com:larzekao9/agente-ventas-digitales.git}"
 B=/srv/agente-ventas
 E=/var/lib/agente-ventas-deploy
 FORZAR=0; [[ ${1:-} == --forzar ]] && FORZAR=1
