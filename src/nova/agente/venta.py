@@ -8,6 +8,7 @@
 
 import re
 import unicodedata
+import zlib
 
 CANTIDADES = ["Quiero 1", "Quiero 2", "Quiero 3"]
 _MATERIAL = r"(videos?|fotos?|imagen(es)?|demo|material|animacion)"
@@ -117,6 +118,53 @@ def sin_ofrecer(texto: str) -> tuple[str, str]:
 def sin_numerar(texto: str) -> str:
     """Los pasos «1. …» del modelo van con viñetas: numerados, WhatsApp los haría una lista."""
     return re.sub(r"^[ \t]*\d{1,2}[.)][ \t]+", "• ", texto, flags=re.M)
+
+
+_EMOCIONA = re.compile(
+    r"\b(distancia|lejos|carino|corazon|sorprend\w*|sorpresa a|emocion\w*|querid[oa]s?|especial|"
+    r"abraz\w*|amor|sentir|extran\w*|ser querido|seres queridos)\b"
+)
+_FRASES = {
+    "usted": (
+        "❤️ *No importa la distancia*: esta Navidad sorprenda a esa persona especial con un "
+        "regalo hecho por usted.",
+        "❤️ Hay personas que merecen más que un mensaje. *Regáleles un momento* con sus fotos y "
+        "sus palabras.",
+        "❤️ Si esta Navidad no puede estar ahí para dar el abrazo, *que su cariño llegue igual*.",
+    ),
+    "tu": (
+        "❤️ *No importa la distancia*: esta Navidad sorprende a esa persona especial con un "
+        "regalo hecho por ti.",
+        "❤️ Hay personas que merecen más que un mensaje. *Regálales un momento* con tus fotos y "
+        "tus palabras.",
+        "❤️ Si esta Navidad no puedes estar ahí para dar el abrazo, *que tu cariño llegue igual*.",
+    ),
+}
+
+
+_IDEAS = (
+    "aunque estén lejos, esta Navidad su cariño puede llegar igual",
+    "sorprender a esa persona especial que no se lo espera",
+    "decirle con sus fotos y sus palabras lo que a veces no se dice",
+    "un detalle hecho por usted vale más que un mensaje reenviado",
+    "para la mamá, la pareja o el amigo que no ve hace tiempo",
+)
+
+
+def idea_emotiva(clave: str) -> str:
+    """Una idea distinta según el mensaje: así dos saludos no suenan iguales."""
+    return _IDEAS[zlib.crc32(clave.encode()) % len(_IDEAS)]
+
+
+def con_emocion(texto: str, trato: str, turno: int) -> str:
+    """El primer mensaje habla de a quién se lo regala, no solo del precio."""
+    if _EMOCIONA.search(plano(texto)):
+        return texto
+    frase = _FRASES[trato][turno % len(_FRASES[trato])]
+    partes = [p for p in texto.split("\n\n") if p.strip()]
+    if partes and "?" not in partes[0]:
+        return "\n\n".join([partes[0], frase, *partes[1:]])
+    return "\n\n".join([frase, *partes])
 
 
 def pasos_en_orden(texto: str) -> str:

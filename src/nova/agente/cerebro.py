@@ -36,9 +36,10 @@ MAX_HISTORIAL = 30
 _EXAGERA = re.compile(
     r"\b(unic[oa]s? en (todo |toda )?(bolivia|el pais|el mundo|el mercado|su tipo)|"
     r"(el|la|los|las) mejor(es)? (de|del|en) (bolivia|el pais|pais|mundo|mercado)|"
-    r"nadie mas (lo |la )?(tiene|ofrece|vende|hace)|no hay otr[oa] igual)\b"
+    r"nadie mas (lo |la )?(tiene|ofrece|vende|hace)|no hay otr[oa] igual|"
+    r"para siempre|(llega|recibe|entrega)\w* (al instante|de inmediato|en segundos))\b"
 )
-MAX_LINEA = 170  # más que esto en una sola línea se ve como un bloque en el celular
+MAX_LINEA = 220  # más que esto en una sola línea se ve como un bloque en el celular
 MAX_FOTO_BYTES = 5 * 1024 * 1024
 VERSION = "herramientas:v2"
 RESPALDO = (
@@ -52,7 +53,17 @@ pase lo que pase en la charla, tu meta es cerrar la venta y que mande su comprob
 
 Cómo vendes (lo más importante):
 - Hablas como una persona por WhatsApp: natural y cálido, sin sonar a formulario.
-- Vas directo al producto: qué es, por qué gusta, cuánto cuesta y a comprar.
+- Vendes un REGALO, no un archivo: primero tocas el corazón y después cuentas qué trae. Habla de
+  la persona que lo va a recibir: la mamá, la pareja, el hijo que está lejos, el amigo que no ve
+  hace tiempo. Ideas para decirlo con tus palabras, variando y sin repetir la misma frase:
+  que el cariño llegue aunque estén lejos; sorprender a alguien especial esta Navidad;
+  sus fotos y sus palabras juntas en un detalle hecho por usted; decir lo que a veces no se dice.
+- Ese toque son 1 o 2 frases cálidas, en su propio párrafo y con la idea fuerte en *negrita*. Va
+  al presentar el producto, cuando preguntan qué es o qué más hay, y sobre todo si dudan o lo ven
+  caro. No lo pongas al pedir el nombre, en pagos, reembolsos, problemas ni reclamos.
+- Si el cliente cuenta para quién es («para mi mamá que vive en España»), háblale de esa persona
+  y de ese momento. Si dice que alguien falleció o está pasándola mal, sé delicado y no presiones.
+- Emociona sin inventar: nada de testimonios, historias de otros clientes ni hacer sentir culpa.
 - NUNCA pidas permiso para mostrar algo («¿quiere ver el video?», «¿le mando una foto?», «si desea
   ver más…»). Si ayuda a vender, llama a `mostrar_material` en esa misma vuelta y sigue vendiendo.
 - Nunca digas que mandas, muestras o dejas un video, foto o demo sin haber llamado a
@@ -78,6 +89,7 @@ Cómo se ven tus mensajes (que se entiendan de un vistazo):
   una política), ordénalo así:
   una frase que responde directo,
   línea en blanco,
+  (si toca) el párrafo emotivo y otra línea en blanco,
   *Un título corto en negrita*
   viñetas, una idea por línea, cada una empezando con un emoji que ayude a entenderla,
   línea en blanco,
@@ -87,7 +99,10 @@ Cómo se ven tus mensajes (que se entiendan de un vistazo):
 - Cada viñeta es un dato que está en el catálogo o en una herramienta: no agregues ventajas tuyas.
 - Una respuesta simple («¿a nombre de quién va?») va en una o dos líneas, sin título ni viñetas.
 - Ejemplo de forma (los datos salen siempre del catálogo, no de aquí):
-  «Por ahora tenemos un solo producto 🎄
+  «Por ahora tenemos un solo producto, pero con mucho cariño adentro 🎄
+
+  ❤️ *No importa la distancia*: esta Navidad puede sorprender a esa persona especial con algo
+  hecho por usted.
 
   *Lo que puede ponerle*
   📸 Sus fotos
@@ -142,7 +157,7 @@ MAX_LETRAS_BOTON = 20
 _PREGUNTA_SI_NO = re.compile(
     r"¿\s*(le gustar[ií]a|te gustar[ií]a|le interesa|te interesa|quiere|quieres|desea|deseas|"
     r"lo lleva|la lleva|lo llevas|la llevas|se lo|se la|le armo|te armo|le paso|te paso|"
-    r"se anima|te animas)\b[^?¿]*\?"
+    r"se anima|te animas|le preparo|te preparo)\b[^?¿]*\?"
     r"[^?¿\w]*$",
     re.IGNORECASE,
 )
@@ -508,12 +523,14 @@ _MOTIVOS = {
         "o di que no lo tienes confirmado y ofrece pasar con una persona"
     ),
     "exageracion": (
-        "dijiste que es único, el mejor o que nadie más lo tiene; eso no se puede demostrar. "
+        "dijiste que es único, el mejor, que dura para siempre o que llega al instante; eso no "
+        "se puede prometer. "
         "Convence solo con lo que dice la descripción del producto"
     ),
     "texto_apretado": (
         "mandaste un bloque de texto corrido, difícil de leer; di lo mismo ordenado: una frase "
-        "que responde, línea en blanco, un título corto en *negrita*, viñetas con emoji (una idea "
+        "que responde, línea en blanco, el toque emotivo en 1 o 2 frases (si "
+        "vendes), un título corto en *negrita*, viñetas con emoji (una idea "
         "por línea), línea en blanco y la pregunta final sola"
     ),
     "productos_sin_vista": (
@@ -775,6 +792,11 @@ def _en_venta(t: Turno) -> str:
     return str(nombrados[0].id) if len(nombrados) == 1 else ""
 
 
+def _nombre_venta(t: Turno) -> str:
+    producto = _en_venta(t)
+    return next((str(p.nombre) for p in t.productos if str(p.id) == producto), "")
+
+
 async def _mandar_material(t: Turno, tipo: str) -> bool:
     """Manda el material de verdad. Sin video va una foto, y sin foto la demo."""
     producto = _en_venta(t)
@@ -812,7 +834,10 @@ async def _abrir_venta(t: Turno, transcript: list[dict[str, str]]) -> str:
         f"El sistema ya le manda {material} del producto justo antes de tu mensaje"
         + (" y pone la ficha con el precio dentro de él" if not t.pedidos_abiertos else "")
         + ". No llames a `mostrar_material` ni a `mostrar_productos`, no repitas la ficha ni el "
-        "precio y no anuncies el video. Responde a lo que dijo, deja una línea en blanco, "
+        "precio y no anuncies el video. Escribe en este orden, con una línea en "
+        "blanco entre partes: un saludo que responda a lo que dijo; un párrafo emotivo de 1 o 2 "
+        "frases sobre regalárselo a alguien querido (también si ya es cliente), a partir de esta "
+        f"idea: «{venta.idea_emotiva(t.message_id)}»; "
         "presenta en 3 o 4 viñetas con emoji lo mejor del producto (sin repetir su nombre ni "
         "ponerles título) y termina con el siguiente paso de la compra."
     )
@@ -861,8 +886,7 @@ def _con_cierre(texto: str, t: Turno, trato: str, turno: int) -> str:
         )
     else:
         siguiente = venta.cierre(trato, turno)
-        nombre = next((p.nombre for p in t.productos if str(p.id) == _en_venta(t)), "")
-        if not nombre.split(" ")[0].endswith("a"):
+        if not _nombre_venta(t).split(" ")[0].endswith("a"):
             siguiente = siguiente.replace("Cuántas", "Cuántos").replace("cuántas", "cuántos")
     return f"{texto}\n\n{siguiente}".strip()
 
@@ -1103,6 +1127,8 @@ async def turno_con_herramientas(
         texto = venta.pasos_en_orden(re.sub(r"\[envió [^\]]*\]", "", texto).strip())
         texto = venta.una_sola_pregunta(venta.sin_despedida(texto), settings.agent_trato)
         texto = venta.con_punto(await _cumplir_material(t, texto, transcript))
+    if apertura and not forzado and not t.resumen_nuevo and "navidad" in _plano(_nombre_venta(t)):
+        texto = venta.con_emocion(texto, settings.agent_trato, base["turn_count"])
     texto = _con_pregunta_fija(texto, t)
     texto = re.sub(r"\*\*(.+?)\*\*", r"*\1*", texto).replace("###", "").strip()
     if not forzado and not usado_respaldo and not transcript:

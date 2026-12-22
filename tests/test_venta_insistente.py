@@ -67,7 +67,7 @@ async def test_si_promete_el_video_sale_aunque_no_llame_a_la_herramienta() -> No
 
 async def test_en_vez_de_ofrecer_el_material_lo_manda() -> None:
     out = await turno(
-        Claude(texto("Dura para siempre. ¿Quiere ver alguna foto o el video también?")),
+        Claude(texto("Se abre en el celular. ¿Quiere ver alguna foto o el video también?")),
         ArmDigital(),
         "cuánto dura?",
         transcript=SALUDO,
@@ -210,3 +210,26 @@ def test_los_pasos_salen_en_orden() -> None:
     assert venta.pasos_en_orden(f"*Pasos*\n1{k} Compra\n1{k} Entra\n\nListo\n1{k} Otro") == (
         f"*Pasos*\n1{k} Compra\n2{k} Entra\n\nListo\n1{k} Otro"
     )
+
+
+async def test_el_primer_mensaje_toca_el_corazon_aunque_el_modelo_no_lo_haga() -> None:
+    out = await turno(
+        Claude(texto("¡Hola de nuevo!\n\n¿Quiere otra tarjeta?")), ArmDigital(), "Hola"
+    )
+    assert "❤️" in out["reply_text"] and "Bs 20,00" in out["reply_text"]
+    assert out["reply_text"].index("¡Hola") < out["reply_text"].index("❤️")
+
+
+def test_si_ya_emociona_no_se_agrega_otra_frase() -> None:
+    dicho = "¡Hola!\n\nSorprenda a su mamá aunque esté lejos."
+    assert venta.con_emocion(dicho, "usted", 1) == dicho
+
+
+async def test_no_promete_que_dura_para_siempre() -> None:
+    claude = Claude(texto("Queda para siempre. ¿La lleva?"), texto("Lleva sus fotos. ¿La lleva?"))
+    out = await turno(claude, ArmDigital(), "me lo pienso", transcript=SALUDO)
+    assert "siempre" not in out["reply_text"]
+
+
+def test_las_ideas_emotivas_varian() -> None:
+    assert len({venta.idea_emotiva(f"m{i}") for i in range(40)}) > 2
