@@ -664,7 +664,10 @@ def _revisar_todo(
 
 def _revisar(texto: str, t: Turno, permitido: str) -> list[str]:
     """Problemas: montos o códigos que no salen de herramientas ni de la charla, y promesas."""
-    fuentes = "\n".join([permitido, *t.salidas, *t.vistas])
+    # El precio del producto que se está vendiendo viene del catálogo: decirlo no es inventarlo.
+    venta_id = _en_venta(t)
+    precios = [f"Bs {p.precio_bs}" for p in t.productos if str(p.id) == venta_id]
+    fuentes = "\n".join([permitido, *t.salidas, *t.vistas, *precios])
     revision = verify_output_text(
         texto,
         authorized_amounts_bs=numbers_in(fuentes),
@@ -689,8 +692,11 @@ def _revisar(texto: str, t: Turno, permitido: str) -> list[str]:
     ):
         promesas.append("oferta_sin_verificar")
     # Un producto con su precio lo presenta `mostrar_productos` (foto, ficha, enlace), no el modelo.
+    # Al vender un producto digital sí puede contarlo: el precio se verifica aparte y el video o la
+    # demo los manda el código. Rechazarlo dejaba al cliente con «no pude revisar eso».
     if (
-        "mostrar_productos" not in t.usadas
+        not _en_venta(t)
+        and "mostrar_productos" not in t.usadas
         and _CON_TOTAL.search(plano)
         and any(nombre in plano for nombre in t.nombres_catalogo)
         and not ({"armar_pedido", "confirmar_pedido", "modificar_pedido"} & set(t.usadas))

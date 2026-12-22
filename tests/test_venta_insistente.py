@@ -233,3 +233,17 @@ async def test_no_promete_que_dura_para_siempre() -> None:
 
 def test_las_ideas_emotivas_varian() -> None:
     assert len({venta.idea_emotiva(f"m{i}") for i in range(40)}) > 2
+
+
+async def test_puede_contar_el_producto_con_su_precio() -> None:
+    # Caso real: describió bien la tarjeta, se rechazó dos veces y salió «no pude revisar eso».
+    claude = Claude(texto("*Tarjeta de Navidad 3D*\nBs 20,00\n\n📸 Sus fotos\n\n¿Cuántas quiere?"))
+    out = await turno(claude, ArmDigital(), "qué es?", transcript=SALUDO)
+    assert claude.vueltas == 1
+    assert "Bs 20,00" in out["reply_text"]
+
+
+async def test_un_precio_inventado_se_sigue_rechazando() -> None:
+    malo = texto("La Tarjeta de Navidad 3D cuesta Bs 35. ¿Cuántas quiere?")
+    out = await turno(Claude(malo, malo), ArmDigital(), "qué es?", transcript=SALUDO)
+    assert "35" not in out["reply_text"]

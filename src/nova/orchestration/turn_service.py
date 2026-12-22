@@ -22,6 +22,7 @@ from nova.arm.cache import CachedArmOrderSystem
 from nova.arm.client import ArmOrderSystem, OrderSystem
 from nova.channel.aviso_arm import avisar_en_segundo_plano, leer_aviso_sin_riesgo
 from nova.channel.dispatcher import dispatch_outbox_batch, process_conversation_inbox
+from nova.channel.escribiendo import escribiendo
 from nova.channel.inbound import GREETING, NOTICES, build_turn
 from nova.channel.kapso_adapter import KapsoAdapter
 from nova.channel.models import ChannelAdapter
@@ -52,7 +53,12 @@ from nova.ops.observability import TurnTraceInput, get_emergency_mode, record_tu
 from nova.ops.token_meter import TokenMeter
 from nova.ops.turn_stats import step, track_turn
 from nova.orchestration.fila import la_fila
-from nova.orchestration.graph import make_thread_id, open_postgres_graph, run_agent_turn
+from nova.orchestration.graph import (
+    make_thread_id,
+    open_postgres_graph,
+    preparar_memoria_del_grafo,
+    run_agent_turn,
+)
 from nova.security.handoff import escalate_conversation_to_human, is_conversation_in_handoff
 from nova.security.molestia import (
     MOTIVO_CORTE,
@@ -345,6 +351,7 @@ async def process_conversation_turn(
             gateway=meter, settings=settings, enable_rag=resolved_rag, arm=resolved_arm
         )
 
+    await preparar_memoria_del_grafo(settings)
     async with get_db_connection(settings, register_pgvector=False) as conn:
         async with conn.cursor() as cur:
             if conversation_db_id is not None:
@@ -419,6 +426,17 @@ async def process_conversation_turn(
             return _text_reply(
                 mensaje_de_corte(await _nombre_de_la_tienda(resolved_arm, tenant_id))
             )
+
+        resolved_adapter: ChannelAdapter | None = adapter
+        if resolved_adapter is None and settings.kapso_api_key.get_secret_value().strip():
+            resolved_adapter = KapsoAdapter(settings_for_tenant(settings, tenant_id))
+
+        async def _avisando_que_escribe(
+            conv_id: int, batch_rows: list[dict[str, Any]]
+        ) -> dict[str, Any] | None:
+            ultimo = str(batch_rows[-1].get("external_message_id") or "") if batch_rows else ""
+            async with escribiendo(resolved_adapter, ultimo):
+                return await _langgraph_handler(conv_id, batch_rows)
 
         async def _langgraph_handler(
             _conv_id: int,
@@ -740,16 +758,13 @@ async def process_conversation_turn(
             conn,
             tenant_id=tenant_id,
             conversation_db_id=conv_db_id,
-            handler=_langgraph_handler,
+            handler=_avisando_que_escribe,
             storage=storage,
             media_http_client=media_http_client,
         )
 
         if outbox_id is not None:
             _emit("outbox")
-            resolved_adapter: ChannelAdapter | None = adapter
-            if resolved_adapter is None and settings.kapso_api_key.get_secret_value().strip():
-                resolved_adapter = KapsoAdapter(settings_for_tenant(settings, tenant_id))
             if resolved_adapter is not None:
                 outbox_results = await dispatch_outbox_batch(
                     conn,
