@@ -62,6 +62,49 @@ def toca_vender(texto_cliente: str) -> bool:
     return not _NO_VENDER.search(plano(texto_cliente))
 
 
+_PIDE_PAGAR = re.compile(
+    r"\bqr\b|\b(quiero|quisiera|deseo|voy a|puedo|para|listo para) pagar\b|"
+    r"\b(como|donde|a donde) (le |te |lo |la |se )?(pago|paga|pagar|deposito|transfiero)\b|"
+    r"\bcomo (hago|hacer) (para|el) pag\w+|\b(datos|cuenta) (de|del|para) (el )?pag\w+|"
+    r"^\W*(pagar|pagar ahora|lo pago|la pago)\W*$"
+)
+# Ya pagó, reclama o pregunta otra cosa del pago: ahí responde el agente, no el QR.
+_NO_PIDE_PAGAR = re.compile(
+    r"\b(ya (lo |la |le )?(pague|hice|deposite|transferi)|pague|rechaz\w*|devol\w*|reembols\w*|"
+    r"por ?que|comprobante|cancel\w*|no (quiero|puedo|voy|deseo|me)|efectivo|tarjeta de "
+    r"(credito|debito)|vencid\w*|otr[oa] qr)\b"
+)
+_OFRECE_QR = re.compile(r"\b(paso|pase|envi\w+|mand\w+|pagar\w*)\b[^?]*\bqr\b|\bqr\b[^?]*\bpag\w+")
+_BLOQUE_QR = re.compile(r"\bqr de esta imagen\b|\bcomo pagar\*")
+_PROMETE_QR = re.compile(
+    r"\b(aqui (tiene|tienes|esta|le|te|va)|(le|te) (paso|envio|mando|dejo|comparto))\b"
+    r"[^.?!\n]{0,40}\bqr\b"
+)
+
+
+def pide_pagar(texto_cliente: str) -> bool:
+    """«Quiero pagar», «pasa el QR», «cómo pago»."""
+    p = plano(texto_cliente)
+    return len(p) <= 120 and bool(_PIDE_PAGAR.search(p)) and not _NO_PIDE_PAGAR.search(p)
+
+
+def ofrecio_qr(ultimo_mensaje: str) -> bool:
+    """La última pregunta del agente fue si le pasa el QR: un «sí» es pedirlo."""
+    preguntas = _PREGUNTA.findall(plano(ultimo_mensaje))
+    return bool(preguntas and _OFRECE_QR.search(preguntas[-1]))
+
+
+def pide_algo_mas(texto_cliente: str) -> bool:
+    """«Sí, y quiero otra más»: además del sí, está cambiando el pedido."""
+    return bool(re.search(r"\d|\b(otr[oa]s?|mas|agreg\w*|dos|tres|pero)\b", plano(texto_cliente)))
+
+
+def anuncia_qr(texto: str) -> bool:
+    """El mensaje da por hecho que lleva el QR adjunto."""
+    sin_preguntas = _PREGUNTA.sub("", plano(texto))
+    return bool(_BLOQUE_QR.search(sin_preguntas) or _PROMETE_QR.search(sin_preguntas))
+
+
 def pide_material(texto_cliente: str) -> str:
     """«foto», «video», «demo» o vacío, según lo que el cliente pide ver."""
     p = plano(texto_cliente)

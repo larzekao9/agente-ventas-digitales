@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import structlog
 
 from nova.agente import catalogo, venta, vistas
-from nova.agente.herramientas import TOOLS, Turno, ejecutar, pedidos_abiertos
+from nova.agente.herramientas import TOOLS, Turno, dijo_que_si, ejecutar, pedidos_abiertos
 from nova.agente.horario import estado_tienda
 from nova.arm.client import OrderSystem
 from nova.config import Settings
@@ -851,6 +851,49 @@ async def _abrir_venta(t: Turno, transcript: list[dict[str, str]]) -> str:
     )
 
 
+async def _bloque_de_cobro(t: Turno) -> bool:
+    """Deja listo el cobro (pedido, pasos y QR adjunto). Falso si no se pudo leer."""
+    antes = t.vistas
+    t.vistas = []
+    await ejecutar(t, "datos_de_pago", {})
+    if not t.vistas:
+        t.vistas = antes
+        return False
+    pedidos = [f"🧾 Pedido *{p['codigo']}*: {vistas.bs(p['total_bs'])}" for p in t.pedidos_abiertos]
+    t.vistas = ["\n\n".join(x for x in ("\n".join(pedidos), *t.vistas) if x)]
+    return True
+
+
+async def _cobrar(t: Turno, transcript: list[dict[str, str]], trato: str) -> str:
+    """Con un pedido sin pagar, pedir el QR (o decir que sí a recibirlo) lo manda el código.
+
+    El modelo a veces copiaba el texto del cobro de más arriba y el QR no salía.
+    """
+    if not t.pedidos_abiertos or t.carrito or t.pendiente or t.foto:
+        return ""
+    if PERSON_RE.search(normalize(t.texto_cliente)):
+        return ""
+    ultimo = next((m["content"] for m in reversed(transcript) if m.get("role") == "assistant"), "")
+    acepta = (
+        dijo_que_si(t.texto_cliente)
+        and venta.ofrecio_qr(ultimo)
+        and not venta.pide_algo_mas(t.texto_cliente)
+    )
+    if not (acepta or venta.pide_pagar(t.texto_cliente)) or not await _bloque_de_cobro(t):
+        return ""
+    return "¡Listo! Con esto ya puede pagar:" if trato == "usted" else "¡Listo! Ya puedes pagar:"
+
+
+async def _cumplir_qr(t: Turno, texto: str) -> str:
+    """Si el texto da por adjunto el QR y no lo está, se adjunta de verdad."""
+    if "image_base64" in (t.imagen or {}) or not t.pedidos_abiertos or not venta.anuncia_qr(texto):
+        return texto
+    if not await _bloque_de_cobro(t):
+        return texto
+    logger.warning("qr_anunciado_sin_adjuntar")
+    return ""
+
+
 async def _mostrar_tema(t: Turno) -> str:
     """Si pregunta por los escenarios, la carta o cómo se arma, las fotos salen de una vez."""
     tema = venta.pide_tema(t.texto_cliente)
@@ -1095,15 +1138,16 @@ async def turno_con_herramientas(
                     ),
                 }
             )
-    mostrado = await _mostrar_tema(t)
-    apertura = "" if mostrado else await _abrir_venta(t, transcript)
+    cobro = await _cobrar(t, transcript, settings.agent_trato)
+    mostrado = "" if cobro else await _mostrar_tema(t)
+    apertura = "" if cobro or mostrado else await _abrir_venta(t, transcript)
     if mostrado or apertura:
         sistema.append({"type": "text", "text": mostrado or apertura})
     mensajes = _mensajes(transcript, ultimo_mensaje)
     charla = "\n".join(m["content"] for m in transcript) + "\n" + user_input
 
     # Pedir una persona de forma explícita no depende de que el modelo se acuerde de la herramienta.
-    texto = ""
+    texto = cobro
     if PERSON_RE.search(normalize(user_input)):
         resumen = f"El cliente pide una persona: «{user_input.strip()[:300]}»"
         await ejecutar(t, "pasar_a_persona", {"resumen": resumen})
@@ -1162,6 +1206,8 @@ async def turno_con_herramientas(
         texto = venta.pasos_en_orden(re.sub(r"\[envió [^\]]*\]", "", texto).strip())
         texto = venta.una_sola_pregunta(venta.sin_despedida(texto), settings.agent_trato)
         texto = venta.con_punto(await _cumplir_material(t, texto, transcript))
+    if not forzado and not t.resumen_nuevo:
+        texto = await _cumplir_qr(t, texto)
     if apertura and not forzado and not t.resumen_nuevo and "navidad" in _plano(_nombre_venta(t)):
         texto = venta.con_emocion(texto, settings.agent_trato, base["turn_count"])
     texto = _con_pregunta_fija(texto, t)
