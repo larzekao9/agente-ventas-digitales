@@ -198,6 +198,17 @@ def reply_payload(reply_text: str, turn_out: dict[str, Any]) -> dict[str, Any]:
                 "despues": {"modo": siguen["delivery_mode"], "payload": siguen["payload"]},
             },
         }
+    if isinstance(imagen, dict) and imagen.get("fotos"):
+        siguen = reply_payload(reply_text, {**turn_out, "outbound_image": None})
+        return {
+            **siguen,
+            "delivery_mode": "image",
+            "payload": {
+                "fotos": imagen["fotos"],
+                "text": reply_text,
+                "despues": {"modo": siguen["delivery_mode"], "payload": siguen["payload"]},
+            },
+        }
     if not (isinstance(imagen, dict) and (imagen.get("image_base64") or imagen.get("image_url"))):
         imagen = None
     botones = [str(b) for b in turn_out.get("reply_buttons") or [] if str(b).strip()][:3]

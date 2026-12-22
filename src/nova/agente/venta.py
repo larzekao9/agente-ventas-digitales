@@ -70,6 +70,53 @@ def pide_material(texto_cliente: str) -> str:
     return _cual(p) or "video"
 
 
+# Cada foto dice su tema en el texto que se le pone en el panel: «Escenario: Santa Cruz».
+TEMAS = {
+    "escenarios": ("escenario", "escenarios"),
+    "como_llega": ("como llega", "pasos"),
+    "carta": ("carta",),
+    "panel": ("panel",),
+}
+MAX_FOTOS_TEMA = 5
+_PIDE_TEMA = {
+    "escenarios": re.compile(
+        r"\b(escenari\w*|escenas?|modelos?|disenos?|opciones|variedad\w*|estilos?|"
+        r"(cual(es)?|que|cuantas) (tarjetas? )?(hay|tiene[ns]?|son|ofrece[ns]?))\b"
+    ),
+    "carta": re.compile(
+        r"\b(carta|dedicatoria|(que|como|donde|puedo|se puede) [^?\n]{0,20}escrib\w*)\b"
+    ),
+    "panel": re.compile(
+        r"\b(panel\w*|disenar\w*|personali[zs]\w*|(mis|sus|las|nuestras) fotos|"
+        r"como (se |la |lo |las )?(hag\w*|hace\w*|arm\w*|edit\w*|cre[ao]\w*))\b"
+    ),
+    "como_llega": re.compile(
+        r"\bcomo (le |me |se |les |lo |la )?(va a |van a )?"
+        r"(llega\w*|ve|ven|ver|abre\w*|queda|luce|recib\w*|funciona\w*|es)\b"
+    ),
+}
+_NO_ES_TEMA = re.compile(
+    r"\b(comprobante|qr|pag\w*|pin|transferencia|compr\w*|pedid\w*|pedir\w*|precio|cuesta\w*|"
+    r"tarda\w*|demora\w*)\b"
+)
+
+
+def tema_de(texto: str | None) -> tuple[str, str]:
+    """«Escenario: Santa Cruz» → («escenarios», «Santa Cruz»); sin tema conocido, («», texto)."""
+    antes, dos_puntos, resto = str(texto or "").partition(":")
+    clave = plano(antes).strip()
+    tema = next((t for t, nombres in TEMAS.items() if dos_puntos and clave in nombres), "")
+    return (tema, resto.strip()) if tema else ("", str(texto or "").strip())
+
+
+def pide_tema(texto_cliente: str) -> str:
+    """De qué quiere ver fotos el cliente; vacío si no pregunta por nada que se muestre."""
+    p = plano(texto_cliente)
+    if _NO_ES_TEMA.search(p):
+        return ""
+    return next((tema for tema, patron in _PIDE_TEMA.items() if patron.search(p)), "")
+
+
 def _cual(p: str) -> str:
     if re.search(r"\b(video|animacion)", p):
         return "video"

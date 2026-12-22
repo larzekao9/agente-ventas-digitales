@@ -42,6 +42,12 @@ def split_payload(delivery_mode: str, payload: dict[str, Any]) -> list[tuple[str
                     ("buttons", {**payload, "text": pregunta, "body_text": pregunta}),
                 ]
             return [("text", {"text": p}) for p in split_text(body)]
+    elif delivery_mode == "image" and payload.get("fotos"):
+        despues = payload["despues"]
+        return [
+            *(("image", dict(foto)) for foto in payload["fotos"]),
+            *split_payload(despues["modo"], despues["payload"]),
+        ]
     elif delivery_mode == "image":
         caption = str(payload.get("caption") or payload.get("text") or "")
         if len(caption) > MAX_CAPTION:

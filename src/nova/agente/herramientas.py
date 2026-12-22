@@ -16,7 +16,7 @@ from typing import Any
 
 import structlog
 
-from nova.agente import catalogo, vistas
+from nova.agente import catalogo, venta, vistas
 from nova.arm.client import ArmApiError, ArmUnavailableError, OrderSystem
 from nova.execution.arm_tools import tool_registrar_comprobante
 from nova.execution.commerce_flow import normalize
@@ -72,17 +72,21 @@ TOOLS: list[dict[str, Any]] = [
         "name": "mostrar_material",
         "description": (
             "Muestra al cliente fotos, video o enlace de demo de un producto digital. "
-            "Usa tipo='foto', 'video' o 'demo'. Se manda sin preguntar si lo quiere ver."
+            "Usa tipo='foto', 'video' o 'demo'. Se manda sin preguntar si lo quiere ver. "
+            "Para fotos di el `tema`: 'escenarios' (una foto de cada escenario para elegir), "
+            "'como_llega' (del sobre a la tarjeta abierta, paso a paso), 'carta' (cómo se escribe "
+            "y cómo la lee) o 'panel' (cómo la arma quien compra). Salen todas las de ese tema."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "producto_id": {"type": "string", "description": "Slug del producto"},
                 "tipo": {"type": "string", "enum": ["foto", "video", "demo"]},
+                "tema": {"type": "string", "enum": list(venta.TEMAS)},
                 "numero": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "Cuál foto o video mandar, si hay varios",
+                    "description": "Cuál foto o video mandar, si hay varios y no hay tema",
                 },
             },
             "required": ["producto_id", "tipo"],
@@ -723,6 +727,22 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         fotos = [m for m in res_mat.medios if m.tipo == "imagen"]
         if not fotos:
             return {"mensaje": "No hay fotos cargadas para este producto."}
+        tema = str(e.get("tema") or "").strip()
+        del_tema = [
+            (m, detalle)
+            for m in fotos
+            for suyo, detalle in [venta.tema_de(m.texto)]
+            if tema and suyo == tema
+        ][: venta.MAX_FOTOS_TEMA]
+        if del_tema:
+            # Van sueltas y antes del texto: de encabezado de los botones saldrían recortadas.
+            t.imagen = {
+                "fotos": [
+                    {"image_url": str(m.url), "mime_type": m.mime, "caption": detalle}
+                    for m, detalle in del_tema
+                ]
+            }
+            return {"ok": True, "fotos_enviadas": [detalle for _, detalle in del_tema]}
         f = fotos[min(cual, len(fotos)) - 1]
         t.imagen = {"image_url": str(f.url), "mime_type": f.mime}
         return {"ok": True, "foto_enviada": True, "descripcion": f.texto, "hay": len(fotos)}

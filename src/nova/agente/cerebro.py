@@ -66,6 +66,8 @@ Cómo vendes (lo más importante):
 - Emociona sin inventar: nada de testimonios, historias de otros clientes ni hacer sentir culpa.
 - NUNCA pidas permiso para mostrar algo («¿quiere ver el video?», «¿le mando una foto?», «si desea
   ver más…»). Si ayuda a vender, llama a `mostrar_material` en esa misma vuelta y sigue vendiendo.
+- Las fotos van por tema (`tema`): escenarios, como_llega, carta y panel. Si pregunta qué
+  escenarios o modelos hay, cómo le llega, cómo es la carta o cómo se arma, manda ese tema.
 - Nunca digas que mandas, muestras o dejas un video, foto o demo sin haber llamado a
   `mostrar_material` en esta vuelta. El video y la foto llegan ANTES que tu texto: no los anuncies
   con «le muestro:», habla como si ya los tuviera («Ahí lo ve abriéndose…»).
@@ -849,6 +851,31 @@ async def _abrir_venta(t: Turno, transcript: list[dict[str, str]]) -> str:
     )
 
 
+async def _mostrar_tema(t: Turno) -> str:
+    """Si pregunta por los escenarios, la carta o cómo se arma, las fotos salen de una vez."""
+    tema = venta.pide_tema(t.texto_cliente)
+    if not tema or t.foto or not venta.toca_vender(t.texto_cliente):
+        return ""
+    if PERSON_RE.search(normalize(t.texto_cliente)) or not (producto := _en_venta(t)):
+        return ""
+    antes = t.imagen
+    with contextlib.suppress(Exception):
+        await ejecutar(
+            t, "mostrar_material", {"producto_id": producto, "tipo": "foto", "tema": tema}
+        )
+    fotos = (t.imagen or {}).get("fotos")
+    if not fotos:
+        t.imagen = antes  # el producto no tiene fotos de ese tema: responde el modelo solo
+        return ""
+    vistas_ahora = "; ".join(str(f["caption"]) for f in fotos)
+    return (
+        f"El sistema ya le manda {len(fotos)} foto(s) justo antes de tu mensaje, cada una con su "
+        f"nombre: {vistas_ahora}. No llames a `mostrar_material` ni a `mostrar_productos` y no "
+        "anuncies las fotos. Responde corto a lo que preguntó, como si ya las estuviera viendo, y "
+        "termina con el siguiente paso de la compra."
+    )
+
+
 async def _cumplir_material(t: Turno, texto: str, transcript: list[dict[str, str]]) -> str:
     """Si el agente ofrece o promete material (o el cliente lo pide), se manda en este turno."""
     if not _en_venta(t):
@@ -1068,8 +1095,10 @@ async def turno_con_herramientas(
                     ),
                 }
             )
-    if apertura := await _abrir_venta(t, transcript):
-        sistema.append({"type": "text", "text": apertura})
+    mostrado = await _mostrar_tema(t)
+    apertura = "" if mostrado else await _abrir_venta(t, transcript)
+    if mostrado or apertura:
+        sistema.append({"type": "text", "text": mostrado or apertura})
     mensajes = _mensajes(transcript, ultimo_mensaje)
     charla = "\n".join(m["content"] for m in transcript) + "\n" + user_input
 
