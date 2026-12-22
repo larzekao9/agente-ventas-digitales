@@ -26,6 +26,9 @@ METHOD_TOOLS: dict[str, str] = {
     "get_public_info": "informacion_negocio",
     "request_human": "escalar_a_humano",
     "notify_conversation": "avisar_conversacion",
+    "product_media": "mostrar_material",
+    "claim_delivery": "reclamar_entrega",
+    "confirm_delivery": "confirmar_entrega",
 }
 
 

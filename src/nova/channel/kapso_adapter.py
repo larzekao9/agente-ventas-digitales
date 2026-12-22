@@ -19,6 +19,7 @@ _SIN_INTERNET = re.compile(
     re.IGNORECASE,
 )
 MAX_BYTES_IMAGEN = 5 * 1024 * 1024  # límite de WhatsApp para imágenes
+MAX_BYTES_VIDEO = 16 * 1024 * 1024  # límite de WhatsApp para videos MP4
 
 
 class KapsoAdapter:
@@ -118,35 +119,52 @@ class KapsoAdapter:
             raise ChannelSendError("La imagen supera los 5 MB que admite WhatsApp")
         return resp.content, tipo
 
-    async def _subir_imagen(self, datos: bytes, mime: str) -> str:
-        """Sube la imagen a WhatsApp (proxy de Meta en Kapso) y devuelve su id de medio."""
+    async def _bajar_video(self, url: str) -> tuple[bytes, str]:
+        try:
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http:
+                resp = await http.get(url)
+        except httpx.HTTPError as exc:
+            raise ChannelSendError(f"No se pudo leer el video {url}: {exc}") from exc
+        tipo = resp.headers.get("content-type", "").split(";")[0].strip()
+        if resp.status_code >= 400 or not tipo.startswith("video/"):
+            raise ChannelSendError(f"El video {url} no está disponible ({resp.status_code})")
+        if len(resp.content) > MAX_BYTES_VIDEO:
+            raise ChannelSendError("El video supera los 16 MB que admite WhatsApp")
+        return resp.content, tipo
+
+    async def _subir_medio(self, datos: bytes, mime: str, prefijo: str = "medio") -> str:
+        """Sube un archivo (imagen o video) a WhatsApp vía Kapso y devuelve su id de medio."""
         if not self._phone_number_id:
             raise ChannelSendError("KAPSO_PHONE_NUMBER_ID no configurado")
         url = f"{self._base_url}/meta/whatsapp/v21.0/{self._phone_number_id}/media"
-        extension = mime.split("/")[-1] or "png"
+        extension = mime.split("/")[-1] or "bin"
         owns_client = self._client is None
-        http_client = self._client or httpx.AsyncClient(timeout=30.0)
+        http_client = self._client or httpx.AsyncClient(timeout=60.0)
         try:
             response = await http_client.post(
                 url,
                 headers={"X-API-Key": self._api_key},
                 data={"messaging_product": "whatsapp", "type": mime},
-                files={"file": (f"imagen.{extension}", datos, mime)},
+                files={"file": (f"{prefijo}.{extension}", datos, mime)},
             )
         except httpx.HTTPError as exc:
-            raise ChannelSendError(f"Error de red subiendo la imagen a Kapso: {exc}") from exc
+            raise ChannelSendError(f"Error de red subiendo el archivo a Kapso: {exc}") from exc
         finally:
             if owns_client:
                 await http_client.aclose()
         if response.status_code >= 400:
             raise ChannelSendError(
-                f"Kapso rechazó la imagen ({response.status_code}): {response.text[:300]}",
+                f"Kapso rechazó el archivo ({response.status_code}): {response.text[:300]}",
                 status_code=response.status_code,
             )
         media_id = (response.json() or {}).get("id")
         if not media_id:
-            raise ChannelSendError("Kapso no devolvió el id de la imagen subida")
+            raise ChannelSendError("Kapso no devolvió el id del archivo subido")
         return str(media_id)
+
+    async def _subir_imagen(self, datos: bytes, mime: str) -> str:
+        """Compatibilidad: sube una imagen usando `_subir_medio`."""
+        return await self._subir_medio(datos, mime, prefijo="imagen")
 
     async def _imagen(
         self, *, image_url: str | None, image_base64: str | None, mime_type: str
@@ -307,3 +325,39 @@ class KapsoAdapter:
             "template": template_obj,
         }
         return await self._post_message(payload)
+
+    async def send_video(
+        self,
+        recipient: str,
+        *,
+        video_url: str | None = None,
+        video_bytes: bytes | None = None,
+        mime_type: str = "video/mp4",
+        caption: str | None = None,
+    ) -> str:
+        """Envía un video MP4 (≤ 16 MB) por link público o subiéndolo a Kapso."""
+        video_obj: dict[str, Any] = {}
+        if video_bytes is not None:
+            if len(video_bytes) > MAX_BYTES_VIDEO:
+                raise ChannelSendError("El video supera los 16 MB que admite WhatsApp")
+            media_id = await self._subir_medio(video_bytes, mime_type, prefijo="video")
+            video_obj["id"] = media_id
+        elif video_url:
+            if not self._es_simulador() and _SIN_INTERNET.match(video_url):
+                datos, mime = await self._bajar_video(video_url)
+                video_obj["id"] = await self._subir_medio(datos, mime, prefijo="video")
+            else:
+                video_obj["link"] = video_url
+        else:
+            raise ChannelSendError("send_video requiere video_url o video_bytes")
+
+        if caption:
+            video_obj["caption"] = caption[:1024]
+        return await self._post_message(
+            {
+                "messaging_product": "whatsapp",
+                "to": recipient,
+                "type": "video",
+                "video": video_obj,
+            }
+        )

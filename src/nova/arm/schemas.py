@@ -886,4 +886,61 @@ class SalidaPedirPersona(BaseModel):
     )
     ok: Literal[True]
     tareaId: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
-    motivo: Literal["atencion_cliente"]
+    motivo: str
+
+
+class EntradaMediosDeProducto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    productoId: Annotated[str, Field(min_length=1, max_length=120)]
+
+
+class MedioProducto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    tipo: Literal["imagen", "video"]
+    mime: str
+    url: AnyUrl
+    texto: str | None = None
+
+
+class SalidaMediosDeProducto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    medios: list[MedioProducto]
+    demoUrl: AnyUrl | None = None
+
+
+class EntradaReclamarEntrega(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entregaId: str | None = None
+    pedidoCodigo: Annotated[str, Field(min_length=1, max_length=40)]
+    resourceId: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class EntregaReclamada(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    producto: str
+    unidad: int
+    de: int
+    enlace: AnyUrl | None = None
+    pin: str
+
+
+class SalidaReclamarEntrega(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entregas: list[EntregaReclamada]
+
+
+class EntradaConfirmarEntrega(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entregaId: str
+    estado: Literal["enviada", "recibida", "fallida"]
+    mensajeId: str | None = None
+
+
+class SalidaConfirmarEntrega(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ok: Literal[True]
+    entregaId: str
+    estado: Literal["lista", "enviada", "recibida", "anulada"]
+    pedidoCompletado: bool

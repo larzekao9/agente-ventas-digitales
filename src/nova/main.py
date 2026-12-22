@@ -67,6 +67,13 @@ def missing_secrets(cfg: Settings) -> list[str]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Construye la aplicación FastAPI. El simulador /sim solo se monta en development."""
     cfg = settings or get_settings()
+    if cfg.nova_env == "production" and (
+        cfg.agent_mode != "herramientas" or cfg.model_provider != "anthropic"
+    ):
+        raise RuntimeError(
+            "En producción este agente solo puede arrancar con "
+            "AGENT_MODE=herramientas y MODEL_PROVIDER=anthropic"
+        )
     if missing := missing_secrets(cfg):
         names = ", ".join(missing)
         raise RuntimeError(f"Faltan variables obligatorias fuera de desarrollo: {names}")

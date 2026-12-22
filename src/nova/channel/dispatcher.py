@@ -161,6 +161,7 @@ async def dispatch_outbox_batch(
     limit: int = 20,
     only_ids: list[int] | None = None,
     skip_simulated: bool = False,
+    arm: Any | None = None,
 ) -> list[dict[str, Any]]:
     """Envía mensajes pendientes de outbox aplicando política de ventana 24 h y fallback 131047."""
     rows = await repository.fetch_pending_outbox(
@@ -209,7 +210,14 @@ async def dispatch_outbox_batch(
                 )
             else:
                 try:
-                    ext_id = await _send_in_window(adapter, recipient, delivery_mode, payload)
+                    ext_id = await _send_in_window(
+                        adapter,
+                        recipient,
+                        delivery_mode,
+                        payload,
+                        arm=arm,
+                        tenant_id=tenant_id,
+                    )
                 except ChannelSendError as exc:
                     if is_window_closed_error(exc.error_code, str(exc)) and fallback_name:
                         ext_id = await adapter.send_template(
@@ -249,6 +257,9 @@ async def _send_in_window(
     recipient: str,
     delivery_mode: str,
     payload: dict[str, Any],
+    *,
+    arm: Any | None = None,
+    tenant_id: str = "kaxor",
 ) -> str:
     if delivery_mode == "buttons":
         raw_buttons = payload.get("buttons") or []
@@ -289,6 +300,45 @@ async def _send_in_window(
                 caption=payload.get("caption") or payload.get("text"),
             )
         )
+    if delivery_mode == "video" and hasattr(adapter, "send_video"):
+        send_video_fn = getattr(adapter, "send_video")  # noqa: B009
+        return str(
+            await send_video_fn(
+                recipient=recipient,
+                video_url=payload.get("video_url"),
+                mime_type=str(payload.get("mime_type") or "video/mp4"),
+                caption=payload.get("caption") or payload.get("text"),
+            )
+        )
+    if delivery_mode == "entrega":
+        if arm is None:
+            raise ChannelSendError("No hay cliente de plataforma para reclamar la entrega")
+        pedido_codigo = str(payload.get("pedido_codigo") or "")
+        resource_id = str(payload.get("resource_id") or "")
+        entrega_id = payload.get("entrega_id")
+        reclamado = await arm.claim_delivery(
+            tenant_id=tenant_id,
+            resource_id=resource_id,
+            order_code=pedido_codigo,
+            delivery_id=str(entrega_id) if entrega_id else None,
+        )
+        ultimo_id = "entrega_sin_pendientes"
+        for ent in reclamado.entregas:
+            partes = [f"🎁 *{ent.producto}* ({ent.unidad} de {ent.de})"]
+            if ent.enlace:
+                partes.append(f"Enlace: {ent.enlace}")
+            partes.append(f"PIN: *{ent.pin}*")
+            partes.append("Guarda este mensaje: el PIN es personal.")
+            # Se arma en memoria y se envía directo sin persistir el secreto en outbox ni historial.
+            ultimo_id = await adapter.send_text(recipient=recipient, text="\n".join(partes))
+            await arm.confirm_delivery(
+                tenant_id=tenant_id,
+                delivery_id=ent.id,
+                status="enviada",
+                message_id=ultimo_id,
+                idempotency_key=f"confirmar-entrega:{ent.id}:enviada",
+            )
+        return ultimo_id
     return await adapter.send_text(
         recipient=recipient,
         text=str(payload.get("text", "")),

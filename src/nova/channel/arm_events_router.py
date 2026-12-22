@@ -49,12 +49,14 @@ EventType = Literal[
     "atencion_finalizada",
     "tienda_actualizada",
     "ofertas_actualizadas",
+    "entrega_lista",
 ]
 
 # Plantillas aprobadas en Meta/Kapso para cuando la ventana de 24 h está cerrada.
-# Nota: `envio_rechazado` debe aprobarse en Meta/Kapso antes de usarla fuera de la ventana de 24 h.
+# Nunca se pone el PIN ni el enlace en una plantilla.
 TEMPLATE_BY_EVENT: dict[str, str] = {
-    "pago_aprobado": "pago_confirmado",
+    "pago_aprobado": "compra_lista",
+    "entrega_lista": "compra_lista",
     "pago_rechazado": "pago_rechazado",
     "envio_cotizado": "envio_cotizado",
     "envio_rechazado": "envio_rechazado",
@@ -121,19 +123,11 @@ def compose_event_message(event: ArmEvent, trato: Literal["usted", "tu"] = "uste
     razon = f" Motivo: {motivo}." if motivo else ""
 
     if event.tipo == "pago_aprobado":
-        texto = (
-            f"¡{su.capitalize()} pago del pedido {code} fue confirmado! Ya lo estamos preparando."
-        )
-        if d.get("tipoEntrega") == "delivery":
-            # Por WhatsApp su número ya es el contacto (el ARM lo usa): solo falta dónde llevarlo.
-            por_whatsapp = (event.resourceId or "").startswith("wa:")
-            telefono = "" if por_whatsapp else " y un teléfono de contacto"
-            texto += (
-                f" Para coordinar el delivery envíame tu ubicación (o dirección){telefono}."
-                if tu
-                else f" Para coordinar el delivery envíeme su ubicación (o dirección){telefono}."
-            )
-        return texto
+        envio = "Te envío tus accesos ahora." if tu else "Le envío sus accesos ahora."
+        return f"¡Pago confirmado para {su} pedido {code}! {envio}"
+    if event.tipo == "entrega_lista":
+        envio = "Te lo envío ahora." if tu else "Se lo envío ahora."
+        return f"Listo, ya está disponible el nuevo acceso de {su} pedido {code}. {envio}"
     if event.tipo == "pago_rechazado":
         pedir = (
             "Por favor envíanos un comprobante nuevo."
@@ -335,12 +329,16 @@ async def _send_pending(tenant_id: str) -> None:
     if not settings.kapso_api_key.get_secret_value():
         return
     try:
+        from nova.orchestration.turn_service import build_default_arm
+
+        arm = build_default_arm(settings, tenant_id)
         async with get_db_connection(settings, register_pgvector=False) as conn:
             await dispatch_outbox_batch(
                 conn,
                 tenant_id=tenant_id,
                 adapter=KapsoAdapter(settings_for_tenant(settings, tenant_id)),
                 skip_simulated=settings.nova_env == "development",
+                arm=arm,
             )
             await conn.commit()
     except Exception as exc:  # noqa: BLE001 - el mensaje queda pendiente en outbox
@@ -480,6 +478,30 @@ async def receive_arm_event(request: Request, background: BackgroundTasks) -> di
             fallback_template_params=template_params(known),
             author_role="system",
         )
+        # Entrega de accesos sin guardar secretos en la base del agente: se reclaman al despachar.
+        if (
+            known.tipo in ("pago_aprobado", "entrega_lista")
+            and known.pedidoCodigo
+            and known.resourceId
+        ):
+            entrega_id = str(known.datos.get("entregaId") or "") or None
+            clave_ent = f"entrega:{entrega_id}" if entrega_id else f"entrega:{known.id}"
+            await repository.enqueue_outbox_message(
+                conn,
+                tenant_id=known.tenantId,
+                conversation_db_id=conversation_id,
+                idempotency_key=clave_ent,
+                delivery_mode="entrega",
+                payload={
+                    "pedido_codigo": known.pedidoCodigo,
+                    "resource_id": known.resourceId,
+                    "entrega_id": entrega_id,
+                    "text": f"Acceso del pedido {known.pedidoCodigo}",
+                },
+                fallback_template_name="compra_lista",
+                fallback_template_params=[],
+                author_role="system",
+            )
         await record_arm_notice(
             conn,
             tenant_id=known.tenantId,

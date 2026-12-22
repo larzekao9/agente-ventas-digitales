@@ -169,15 +169,13 @@ def lista_categorias(
     return texto
 
 
-def _entrega(entrega: str, total: float, por_cotizar: bool) -> list[str]:
-    if entrega == "delivery":
-        if por_cotizar:
-            return [
-                f"*Total de productos: {bs(total)}*",
-                "🚚 Delivery: el envío se cotiza después de validar el pago",
-            ]
-        return [f"*Total con delivery: {bs(total)}*"]
-    return [f"*Total: {bs(total)}*", "🏬 Recojo en tienda, sin costo"]
+def _entrega(_entrega: str, total: float, _por_cotizar: bool, unidades: int = 1) -> list[str]:
+    texto_accesos = (
+        "Recibes 1 enlace con su PIN"
+        if unidades == 1
+        else f"Recibes {unidades} enlaces, cada uno con su PIN"
+    )
+    return [f"*Total: {bs(total)}*", f"🔗 {texto_accesos}"]
 
 
 def resumen_carrito(
@@ -193,7 +191,9 @@ def resumen_carrito(
     filas = ["🧾 *Resumen de su pedido*", ""]
     if nombre:
         filas[1:1] = [f"👤 A nombre de: *{nombre}*", ""]
-    for ln in lineas:
+    lineas_lista = list(lineas)
+    total_unidades = sum(int(ln["cantidad"]) for ln in lineas_lista)
+    for ln in lineas_lista:
         cantidad, precio = int(ln["cantidad"]), float(ln["precio"])
         desc_linea = float(ln.get("descuento") or 0)
         if desc_linea > 0:
@@ -209,7 +209,7 @@ def resumen_carrito(
     filas.append("")
     if descuento > 0:
         filas.append(f"Ahorro: {bs(descuento)}")
-    filas.extend(_entrega(entrega, total, por_cotizar))
+    filas.extend(_entrega(entrega, total, por_cotizar, unidades=total_unidades))
     filas.extend(["", "¿Confirma el pedido?"])
     return "\n".join(filas)
 
@@ -227,7 +227,9 @@ def pedido_creado(
     filas = [f"✅ *Pedido {codigo} registrado*", ""]
     if nombre:
         filas[1:1] = [f"👤 A nombre de: *{nombre}*", ""]
-    for i in items:
+    items_lista = list(items)
+    total_unidades = sum(int(i.cantidad) for i in items_lista)
+    for i in items_lista:
         desc_linea = float(getattr(i, "descuento_bs", 0) or 0)
         if desc_linea > 0:
             cant = int(i.cantidad)
@@ -240,7 +242,7 @@ def pedido_creado(
     filas.append("")
     if descuento > 0:
         filas.append(f"Ahorro: {bs(descuento)}")
-    filas.extend(_entrega(entrega, total, por_cotizar))
+    filas.extend(_entrega(entrega, total, por_cotizar, unidades=total_unidades))
     return "\n".join(filas)
 
 

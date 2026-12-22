@@ -26,8 +26,9 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://larzekao@localhost:5432/nova_whatsapp"
     database_test_url: str = "postgresql://larzekao@localhost:5432/nova_whatsapp_test"
 
-    # Gateway de modelos (D3)
-    model_provider: Literal["ollama", "hosted", "anthropic"] = "ollama"
+    # Gateway de modelos (por defecto Anthropic Claude; sin Ollama)
+    model_provider: Literal["ollama", "hosted", "anthropic"] = "anthropic"
+    memoria_vectorial: bool = False
     ollama_base_url: str = "http://localhost:11434"
     ollama_chat_model: str = "qwen3:8b"
     ollama_fallback_model: str = "llama3.2:latest"
@@ -53,9 +54,8 @@ class Settings(BaseSettings):
     anthropic_base_url: str = ""
     # Peticiones a Claude a la vez (los routers suelen limitarlas; con más responden 429).
     anthropic_max_concurrent: int = 3
-    # Cerebro del agente: «actual» (etiqueta + reglas) o «herramientas» (Claude conversa y consulta
-    # al sistema con herramientas; solo con MODEL_PROVIDER=anthropic).
-    agent_mode: Literal["actual", "herramientas"] = "actual"
+    # Cerebro del agente: solo «herramientas» con MODEL_PROVIDER=anthropic para productos digitales.
+    agent_mode: Literal["actual", "herramientas"] = "herramientas"
     # Trato al cliente en las respuestas del cerebro con herramientas.
     agent_trato: Literal["usted", "tu"] = "usted"
 

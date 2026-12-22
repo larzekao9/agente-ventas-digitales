@@ -28,6 +28,7 @@ from nova.arm.schemas import (
     EntradaAvisarConversacion,
     EntradaBuscarProductos,
     EntradaCancelarPedido,
+    EntradaConfirmarEntrega,
     EntradaConsultarOfertas,
     EntradaConsultarPoliticas,
     EntradaCotizarCarrito,
@@ -35,9 +36,11 @@ from nova.arm.schemas import (
     EntradaElegirPagoEnvio,
     EntradaEstadoDePedido,
     EntradaInformacionNegocio,
+    EntradaMediosDeProducto,
     EntradaModificarPedido,
     EntradaPasarARecojo,
     EntradaPedirPersona,
+    EntradaReclamarEntrega,
     EntradaRegistrarComprobante,
     EntradaRegistrarDatosDelivery,
     EntradaSolicitarDevolucion,
@@ -51,6 +54,7 @@ from nova.arm.schemas import (
     SalidaAvisarConversacion,
     SalidaBuscarProductos,
     SalidaCancelarPedido,
+    SalidaConfirmarEntrega,
     SalidaConsultarOfertas,
     SalidaConsultarPoliticas,
     SalidaCotizarCarrito,
@@ -58,9 +62,11 @@ from nova.arm.schemas import (
     SalidaElegirPagoEnvio,
     SalidaEstadoDePedido,
     SalidaInformacionNegocio,
+    SalidaMediosDeProducto,
     SalidaModificarPedido,
     SalidaPasarARecojo,
     SalidaPedirPersona,
+    SalidaReclamarEntrega,
     SalidaRegistrarComprobante,
     SalidaRegistrarDatosDelivery,
     SalidaSolicitarDevolucion,
@@ -451,7 +457,7 @@ class ArmOrderSystem:
         if is_write and not idempotency_key:
             raise ValueError(f"La operación de escritura '{operacion}' requiere idempotency_key")
 
-        url = f"{self._base_url}/api/arm/v1/{operacion}"
+        url = f"{self._base_url}/api/agente/v1/{operacion}"
         headers: dict[str, str] = {
             "Authorization": f"Bearer {self._api_key}",
             "X-Tenant-Id": tenant_id,
@@ -923,6 +929,68 @@ class ArmOrderSystem:
         except Exception as exc:  # noqa: BLE001 - D10: nunca romper el turno
             logger.warning("arm_notify_conversation_failed", error=str(exc)[:200])
             return False
+
+    async def product_media(
+        self,
+        *,
+        tenant_id: str,
+        product_id: str,
+    ) -> SalidaMediosDeProducto:
+        """Obtiene fotos, videos y demo publicados de un producto digital."""
+        payload = EntradaMediosDeProducto(productoId=product_id)
+        return await self._post(
+            operacion="mediosDeProducto",
+            tenant_id=tenant_id,
+            payload=payload,
+            response_model=SalidaMediosDeProducto,
+            is_write=False,
+        )
+
+    async def claim_delivery(
+        self,
+        *,
+        tenant_id: str,
+        resource_id: str,
+        order_code: str,
+        delivery_id: str | None = None,
+    ) -> SalidaReclamarEntrega:
+        """Reclama enlaces y PIN en memoria justo al momento de despachar."""
+        payload = EntradaReclamarEntrega(
+            entregaId=delivery_id,
+            pedidoCodigo=order_code,
+            resourceId=resource_id,
+        )
+        return await self._post(
+            operacion="reclamarEntrega",
+            tenant_id=tenant_id,
+            payload=payload,
+            response_model=SalidaReclamarEntrega,
+            is_write=False,
+        )
+
+    async def confirm_delivery(
+        self,
+        *,
+        tenant_id: str,
+        delivery_id: str,
+        status: Literal["enviada", "recibida", "fallida"],
+        message_id: str | None = None,
+        idempotency_key: str,
+    ) -> SalidaConfirmarEntrega:
+        """Confirma el avance de entrega al sistema de ventas."""
+        payload = EntradaConfirmarEntrega(
+            entregaId=delivery_id,
+            estado=status,
+            mensajeId=message_id,
+        )
+        return await self._post(
+            operacion="confirmarEntrega",
+            tenant_id=tenant_id,
+            payload=payload,
+            response_model=SalidaConfirmarEntrega,
+            is_write=True,
+            idempotency_key=idempotency_key,
+        )
 
 
 __all__ = [

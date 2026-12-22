@@ -247,3 +247,90 @@ class OllamaVisionReceiptExtractor:
         content = (data.get("message") or {}).get("content") or "{}"
         parsed = json.loads(content)
         return parsed if isinstance(parsed, dict) else {}
+
+
+def _detectar_mime_imagen(image_bytes: bytes) -> str:
+    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if image_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    return "image/jpeg"
+
+
+class ClaudeVisionReceiptExtractor:
+    """Extractor aislado de comprobantes usando Claude Vision (sin herramientas ni Ollama)."""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self._settings = settings or get_settings()
+
+    async def clasificar_foto(self, image_bytes: bytes) -> tuple[str, str]:
+        try:
+            parsed = await self._ask(
+                image_bytes, _CLASSIFY_PROMPT, "¿Qué es esta foto? Responde en JSON."
+            )
+        except Exception:
+            return ("comprobante", "")
+        tipo = str(parsed.get("tipo") or "").strip().lower()
+        if tipo == "producto":
+            return ("producto", clean_object_name(parsed.get("objeto")))
+        if tipo in ("oferta", "otro"):
+            return (tipo, "")
+        return ("comprobante", "")
+
+    async def product_in_photo(self, image_bytes: bytes) -> str:
+        tipo, obj = await self.clasificar_foto(image_bytes)
+        return obj if tipo == "producto" else ""
+
+    async def extract(self, image_bytes: bytes) -> ExtractedReceipt:
+        try:
+            parsed = await self._ask(
+                image_bytes,
+                _ISOLATED_EXTRACTOR_PROMPT,
+                "Extrae los campos de este comprobante de pago en JSON.",
+            )
+            if not parsed:
+                return ExtractedReceipt(is_readable=False)
+            return parse_extracted_receipt_json(parsed)
+        except Exception:
+            # Si falla Claude Vision, el comprobante se registra igual sin datos leídos.
+            return ExtractedReceipt(is_readable=False)
+
+    async def _ask(self, image_bytes: bytes, system: str, question: str) -> dict[str, Any]:
+        api_key = self._settings.anthropic_api_key.get_secret_value()
+        if not api_key:
+            return {}
+        import anthropic
+
+        kwargs: dict[str, Any] = {"api_key": api_key}
+        if self._settings.anthropic_base_url:
+            kwargs["base_url"] = self._settings.anthropic_base_url.rstrip("/")
+        client = anthropic.AsyncAnthropic(**kwargs)
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        mime = _detectar_mime_imagen(image_bytes)
+        mensajes: Any = [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {"type": "base64", "media_type": mime, "data": b64},
+                    },
+                    {"type": "text", "text": question},
+                ],
+            }
+        ]
+        resp = await client.messages.create(
+            model=self._settings.anthropic_model,
+            max_tokens=400,
+            system=system,
+            messages=mensajes,
+        )
+        text = "".join(
+            getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text"
+        )
+        start = text.find("{")
+        end = text.rfind("}")
+        if start < 0 or end <= start:
+            return {}
+        parsed = json.loads(text[start : end + 1])
+        return parsed if isinstance(parsed, dict) else {}

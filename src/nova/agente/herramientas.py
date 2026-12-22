@@ -61,11 +61,23 @@ ENTREGA = {"type": "string", "enum": ["recojo", "delivery"]}
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "ver_catalogo",
-        "description": (
-            "Precio y stock de todos los productos, si la tienda tiene pocos. Con un catálogo "
-            "grande devuelve el mapa por categorías: entonces usa ver_categoria."
-        ),
+        "description": "Lista los productos digitales disponibles con su precio.",
         "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "mostrar_material",
+        "description": (
+            "Muestra al cliente fotos, video o enlace de demo de un producto digital. "
+            "Usa tipo='foto', 'video' o 'demo'. El video se envía como máximo una vez por charla."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "producto_id": {"type": "string", "description": "Slug del producto"},
+                "tipo": {"type": "string", "enum": ["foto", "video", "demo"]},
+            },
+            "required": ["producto_id", "tipo"],
+        },
     },
     {
         "name": "ver_categoria",
@@ -124,53 +136,27 @@ TOOLS: list[dict[str, Any]] = [
         "input_schema": {"type": "object", "properties": {}},
     },
     {
-        "name": "ver_ofertas",
-        "description": (
-            "Muestra las ofertas vigentes de la tienda (todas, de un tema o de ciertos productos). "
-            "Úsala cuando el cliente pregunte por ofertas o descuentos, o mande la foto de una, y "
-            "siempre antes de afirmar que una oferta existe. Filtra con `consulta` o `ids` para "
-            "mostrar solo lo que viene al caso. Para el precio de un producto no hace falta: la "
-            "ficha de `mostrar_productos` ya trae el precio con su descuento."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "consulta": {"type": "string"},
-                "ids": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "maxItems": 20,
-                },
-            },
-        },
-    },
-    {
         "name": "cotizar",
         "description": (
-            "Calcula el total exacto de una lista de productos. Úsala SIEMPRE que digas un total "
-            "o una suma: nunca sumes tú."
+            "Calcula el total exacto de una lista de productos digitales. Úsala SIEMPRE que digas "
+            "un total o una suma: nunca sumes tú."
         ),
         "input_schema": {
             "type": "object",
-            "properties": {"items": _item_schema(), "entrega": ENTREGA},
+            "properties": {"items": _item_schema()},
             "required": ["items"],
         },
     },
     {
         "name": "armar_pedido",
         "description": (
-            "Prepara el pedido y devuelve el RESUMEN que el cliente debe confirmar. Úsala "
-            "cuando el "
-            "cliente ya decidió productos, cantidades y si recoge o quiere delivery. Reemplaza el "
-            "carrito anterior. Si el cliente quiere cambiar un pedido suyo que aún no pagó, "
-            "pasa su "
-            "código en `reemplaza_pedido` con la lista completa nueva."
+            "Prepara el pedido digital y devuelve el RESUMEN que el cliente debe confirmar. "
+            "Pide solo productos, cantidades y nombre. Reemplaza el carrito anterior."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "items": _item_schema(),
-                "entrega": ENTREGA,
                 "nombre": {
                     "type": "string",
                     "description": (
@@ -180,22 +166,19 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "reemplaza_pedido": {"type": "string"},
             },
-            "required": ["items", "entrega", "nombre"],
+            "required": ["items", "nombre"],
         },
     },
     {
         "name": "modificar_pedido",
         "description": (
-            "Cambia un pedido del cliente que AÚN NO está pagado, al momento: agregar o quitar "
-            "productos, fijar cantidades o pasar de recojo a delivery (y al revés). Devuelve el "
-            "pedido con su nuevo total. Úsala solo cuando el cliente pida el cambio; si no sabes "
-            "el código, míralo antes con `mis_pedidos`. Si el pedido ya está pagado, en revisión o "
-            "despachado, no se puede: lo atiende una persona (`pasar_a_persona`)."
+            "Cambia un pedido del cliente que AÚN NO está pagado: agregar o quitar productos o "
+            "fijar cantidades. Devuelve el pedido con su nuevo total."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "codigo": {"type": "string", "description": "Código del pedido, p. ej. P-0012"},
+                "codigo": {"type": "string", "description": "Código del pedido, p. ej. P-0001"},
                 "agregar": {
                     **_item_schema(),
                     "description": "Productos que se SUMAN a lo que ya tiene el pedido",
@@ -212,13 +195,11 @@ TOOLS: list[dict[str, Any]] = [
                         "type": "object",
                         "properties": {
                             "producto_id": {"type": "string"},
-                            "cantidad": {"type": "integer", "minimum": 0, "maximum": 999},
+                            "cantidad": {"type": "integer", "minimum": 0, "maximum": 50},
                         },
                         "required": ["producto_id", "cantidad"],
                     },
                 },
-                "entrega": ENTREGA,
-                "direccion": {"type": "string", "description": "Solo si pasa a delivery"},
             },
             "required": ["codigo"],
         },
@@ -291,45 +272,6 @@ TOOLS: list[dict[str, Any]] = [
                 "items": _item_schema(),
             },
             "required": ["codigo", "motivo"],
-        },
-    },
-    {
-        "name": "datos_de_envio",
-        "description": (
-            "Guarda la dirección, referencia o teléfono que el cliente dio para el delivery de un "
-            "pedido ya pagado. Pasa el texto del cliente tal cual."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {"texto": {"type": "string"}, "codigo": {"type": "string"}},
-            "required": ["texto"],
-        },
-    },
-    {
-        "name": "pago_del_envio",
-        "description": (
-            "Cuando el envío ya está cotizado: el cliente elige pagarlo directo al repartidor "
-            "(directo) o a la tienda (tienda)."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "modalidad": {"type": "string", "enum": ["directo", "tienda"]},
-                "codigo": {"type": "string"},
-            },
-            "required": ["modalidad"],
-        },
-    },
-    {
-        "name": "pasar_a_recojo",
-        "description": (
-            "Pasa a recojo en tienda un pedido ya pagado de delivery (si el delivery aún no fue "
-            "pedido). No cambia montos. Si el cliente ya pagó el envío a la tienda, abre tarea "
-            "para una persona."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {"codigo": {"type": "string"}},
         },
     },
     {
@@ -742,17 +684,36 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             ),
         }
 
+    if nombre == "mostrar_material":
+        prod_id = str(e.get("producto_id") or "").strip()
+        tipo_mat = str(e.get("tipo") or "foto").strip()
+        if not prod_id:
+            return {"error": "Falta producto_id."}
+        if not hasattr(t.arm, "product_media"):
+            return {"error": "El sistema no soporta material multimedia."}
+        res_mat = await t.arm.product_media(tenant_id=t.tenant_id, product_id=prod_id)
+        if tipo_mat == "demo":
+            if not res_mat.demoUrl:
+                return {"mensaje": "Este producto no tiene enlace de demo."}
+            t.vistas.append(f"🔗 Demo interactiva: {res_mat.demoUrl}")
+            return {"ok": True, "demo_url": str(res_mat.demoUrl)}
+        if tipo_mat == "video":
+            videos = [m for m in res_mat.medios if m.tipo == "video"]
+            if not videos:
+                return {"mensaje": "No hay video cargado para este producto."}
+            v = videos[0]
+            t.imagen = {"video_url": str(v.url), "caption": v.texto or "", "tipo": "video"}
+            return {"ok": True, "video_enviado": True}
+        fotos = [m for m in res_mat.medios if m.tipo == "imagen"]
+        if not fotos:
+            return {"mensaje": "No hay fotos cargadas para este producto."}
+        t.imagen = {"image_url": str(fotos[0].url), "caption": fotos[0].texto or ""}
+        return {"ok": True, "fotos_enviadas": 1}
+
     if nombre == "armar_pedido":
         items = _items(e.get("items"))
         if not items:
             return {"error": "Faltan productos."}
-        if not _DIJO_ENTREGA.search(normalize(t.charla_cliente or t.texto_cliente)):
-            return {
-                "error": (
-                    "El cliente aún no dijo si recoge en tienda o quiere delivery. Pregúntaselo "
-                    "y espera su respuesta; no lo supongas."
-                )
-            }
         nombre_cliente = _nombre_dicho(t, str(e.get("nombre") or ""))
         if not nombre_cliente:
             return {

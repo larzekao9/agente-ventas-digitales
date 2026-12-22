@@ -40,7 +40,7 @@ from nova.execution.choices import (
     tapped,
 )
 from nova.execution.commerce_flow import build_resource_id, normalize
-from nova.execution.receipt_extractor import OllamaVisionReceiptExtractor
+from nova.execution.receipt_extractor import ClaudeVisionReceiptExtractor
 from nova.infra.db import get_db_connection
 from nova.infra.models_gateway import ModelGateway, get_model_gateway
 from nova.infra.storage import get_storage_backend
@@ -93,6 +93,8 @@ async def _related_past(
     batch_ids: list[int],
 ) -> list[str]:
     """Guarda los fragmentos pendientes y trae los que hablan de lo mismo que ahora."""
+    if not settings.memoria_vectorial:
+        return []
     try:
         async with get_db_connection(settings, register_pgvector=False) as conn:
             await index_conversation(
@@ -543,30 +545,53 @@ async def process_conversation_turn(
                             "commerce_action": "receipt_read_error",
                         }
                     else:
-                        extractor = OllamaVisionReceiptExtractor(settings) if foto_bytes else None
+                        extractor = ClaudeVisionReceiptExtractor(settings) if foto_bytes else None
                         has_loc = any(m.get("message_type") == "location" for m in batch_rows)
-                        try:
-                            turn_out = await turno_con_herramientas(
-                                gateway=meter,
-                                arm=resolved_arm,
-                                settings=settings,
-                                tenant_id=tenant_id,
-                                resource_id=arm_resource_id,
-                                message_id=_message_id(batch_rows, conv_db_id),
-                                user_input=memory_turn.text,
-                                transcript=transcript,
-                                related_past=related_past,
-                                customer_context=turn_context,
-                                topic_state=memory_turn.topic.as_state(),
-                                foto=foto_bytes,
-                                extractor=extractor,
-                                button_reply_id=btn_id,
-                                has_location=has_loc,
-                            )
-                        except Exception as exc:  # sin Claude, atiende el cerebro actual
-                            logger.warning(
-                                "herramientas_no_disponible", error=str(exc.__cause__ or exc)[:300]
-                            )
+                        ultimo_err: Exception | None = None
+                        for intento in range(2):
+                            try:
+                                turn_out = await turno_con_herramientas(
+                                    gateway=meter,
+                                    arm=resolved_arm,
+                                    settings=settings,
+                                    tenant_id=tenant_id,
+                                    resource_id=arm_resource_id,
+                                    message_id=_message_id(batch_rows, conv_db_id),
+                                    user_input=memory_turn.text,
+                                    transcript=transcript,
+                                    related_past=related_past,
+                                    customer_context=turn_context,
+                                    topic_state=memory_turn.topic.as_state(),
+                                    foto=foto_bytes,
+                                    extractor=extractor,
+                                    button_reply_id=btn_id,
+                                    has_location=has_loc,
+                                )
+                                ultimo_err = None
+                                break
+                            except Exception as exc:  # reintentar una vez y luego pasar a persona
+                                ultimo_err = exc
+                                logger.warning(
+                                    "herramientas_no_disponible",
+                                    intento=intento + 1,
+                                    error=str(exc.__cause__ or exc)[:300],
+                                )
+                        if turn_out is None and ultimo_err is not None:
+                            turn_out = {
+                                "route": "handoff",
+                                "route_source": "claude_error",
+                                "route_reason": "claude_no_disponible",
+                                "model_tier": "tools",
+                                "model_used": settings.anthropic_model,
+                                "used_fallback": True,
+                                "handoff_requested": True,
+                                "handoff_reason": "claude_no_disponible",
+                                "reply_text": (
+                                    "En este momento tuve un inconveniente técnico. "
+                                    "Ya pasé tu mensaje a una persona del equipo para ayudarte."
+                                ),
+                                "commerce_action": "handoff_error",
+                            }
                 if turn_out is None:
                     turn_out = await run_agent_turn(
                         graph,
