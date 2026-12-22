@@ -9,7 +9,9 @@ Reglas:
 - Una conversación tomada no la contesta el agente ni se libera sola (D7).
 """
 
+import base64
 import mimetypes
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -300,7 +302,9 @@ async def obtener_mensajes(
                             SELECT m.storage_key FROM media_files m
                             WHERE m.tenant_id = i.tenant_id AND m.inbox_message_id = i.id
                             ORDER BY m.id DESC LIMIT 1
-                        ) AS media_id
+                        ) AS media_id,
+                        NULL::text AS media_url,
+                        i.id AS orden
                     FROM inbox_messages i
                     WHERE i.tenant_id = %(tenant)s AND i.conversation_id = %(conv)s
                       AND i.message_type <> 'reaction'
@@ -317,12 +321,22 @@ async def obtener_mensajes(
                         COALESCE(o.payload_json->>'text', o.payload_json->>'caption', '') AS texto,
                         o.created_at AS fecha,
                         o.status AS estado,
-                        NULL::text AS media_id
+                        -- El QR viaja dentro del mensaje: se pide aparte para no cargar el chat.
+                        CASE WHEN COALESCE(
+                            o.payload_json->>'image_base64',
+                            o.payload_json->'header_image'->>'image_base64'
+                        ) IS NOT NULL THEN 'salida/' || o.id::text END AS media_id,
+                        COALESCE(
+                            o.payload_json->>'video_url',
+                            o.payload_json->>'image_url',
+                            o.payload_json->'header_image'->>'image_url'
+                        ) AS media_url,
+                        o.id AS orden
                     FROM outbox_messages o
                     WHERE o.tenant_id = %(tenant)s AND o.conversation_id = %(conv)s
                 ) msgs
                 WHERE (%(antes)s::timestamptz IS NULL OR fecha < %(antes)s::timestamptz)
-                ORDER BY fecha DESC
+                ORDER BY fecha DESC, orden DESC
                 LIMIT %(limite)s
                 """,
             {"tenant": tenant_id, "conv": conv_id, "antes": antes_dt, "limite": limite},
@@ -342,6 +356,7 @@ async def obtener_mensajes(
             else str(r["fecha"]),
             "estado": str(r.get("estado") or ""),
             "mediaId": r.get("media_id"),
+            "mediaUrl": r.get("media_url"),
         }
         for r in reversed(rows)
     ]
@@ -363,12 +378,42 @@ async def obtener_mensajes(
     }
 
 
+async def _imagen_enviada(tenant_id: str, outbox_id: str) -> Response:
+    """La imagen que el agente mandó dentro del mensaje (el QR)."""
+    no_esta = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Archivo no encontrado")
+    if not re.fullmatch(r"[0-9]{1,18}", outbox_id):
+        raise no_esta
+    async with (
+        get_db_connection(get_settings(), register_pgvector=False) as conn,
+        conn.cursor() as cur,
+    ):
+        await cur.execute(
+            """
+            SELECT CASE WHEN payload_json ? 'image_base64' THEN payload_json
+                        ELSE payload_json->'header_image' END AS imagen
+            FROM outbox_messages WHERE tenant_id = %s AND id = %s
+            """,
+            (tenant_id, int(outbox_id)),
+        )
+        row: dict[str, Any] | None = await cur.fetchone()
+    imagen: dict[str, Any] = (row or {}).get("imagen") or {}
+    try:
+        data = base64.b64decode(str(imagen.get("image_base64") or ""), validate=True)
+    except ValueError as exc:
+        raise no_esta from exc
+    if not data:
+        raise no_esta
+    return Response(content=data, media_type=str(imagen.get("mime_type") or "image/png"))
+
+
 @router.get("/media/{media_id:path}")
 async def obtener_media(media_id: str, request: Request) -> Response:
     tenant_id, _ = await _verificar_peticion(request)
     if ".." in media_id or media_id.startswith("/"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="media_id inválido")
     settings = get_settings()
+    if media_id.startswith("salida/"):
+        return await _imagen_enviada(tenant_id, media_id.removeprefix("salida/"))
     async with get_db_connection(settings, register_pgvector=False) as conn, conn.cursor() as cur:
         await cur.execute(
             "SELECT mime_type FROM media_files WHERE tenant_id = %s AND storage_key = %s LIMIT 1",
