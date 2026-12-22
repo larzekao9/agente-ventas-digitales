@@ -1,0 +1,2653 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://arm.local/schemas/api-v1.schema.json",
+  "title": "ARM API v1",
+  "version": "1.0.0",
+  "operaciones": {
+    "buscarProductos": {
+      "escritura": false,
+      "entradaRef": "#/$defs/Entrada_buscarProductos",
+      "salidaRef": "#/$defs/Salida_buscarProductos"
+    },
+    "cotizarCarrito": {
+      "escritura": false,
+      "entradaRef": "#/$defs/Entrada_cotizarCarrito",
+      "salidaRef": "#/$defs/Salida_cotizarCarrito"
+    },
+    "crearPedido": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_crearPedido",
+      "salidaRef": "#/$defs/Salida_crearPedido"
+    },
+    "emitirCotizacion": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_emitirCotizacion",
+      "salidaRef": "#/$defs/Salida_emitirCotizacion"
+    },
+    "confirmarCotizacion": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_confirmarCotizacion",
+      "salidaRef": "#/$defs/Salida_confirmarCotizacion"
+    },
+    "estadoDePedido": {
+      "escritura": false,
+      "entradaRef": "#/$defs/Entrada_estadoDePedido",
+      "salidaRef": "#/$defs/Salida_estadoDePedido"
+    },
+    "registrarComprobante": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_registrarComprobante",
+      "salidaRef": "#/$defs/Salida_registrarComprobante"
+    },
+    "cancelarPedido": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_cancelarPedido",
+      "salidaRef": "#/$defs/Salida_cancelarPedido"
+    },
+    "modificarPedido": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_modificarPedido",
+      "salidaRef": "#/$defs/Salida_modificarPedido"
+    },
+    "solicitarDevolucion": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_solicitarDevolucion",
+      "salidaRef": "#/$defs/Salida_solicitarDevolucion"
+    },
+    "registrarDatosDelivery": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_registrarDatosDelivery",
+      "salidaRef": "#/$defs/Salida_registrarDatosDelivery"
+    },
+    "elegirPagoEnvio": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_elegirPagoEnvio",
+      "salidaRef": "#/$defs/Salida_elegirPagoEnvio"
+    },
+    "pasarARecojo": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_pasarARecojo",
+      "salidaRef": "#/$defs/Salida_pasarARecojo"
+    },
+    "consultarPoliticas": {
+      "escritura": false,
+      "entradaRef": "#/$defs/Entrada_consultarPoliticas",
+      "salidaRef": "#/$defs/Salida_consultarPoliticas"
+    },
+    "consultarOfertas": {
+      "escritura": false,
+      "entradaRef": "#/$defs/Entrada_consultarOfertas",
+      "salidaRef": "#/$defs/Salida_consultarOfertas"
+    },
+    "informacionNegocio": {
+      "escritura": false,
+      "entradaRef": "#/$defs/Entrada_informacionNegocio",
+      "salidaRef": "#/$defs/Salida_informacionNegocio"
+    },
+    "pedirPersona": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_pedirPersona",
+      "salidaRef": "#/$defs/Salida_pedirPersona"
+    },
+    "avisarConversacion": {
+      "escritura": true,
+      "entradaRef": "#/$defs/Entrada_avisarConversacion",
+      "salidaRef": "#/$defs/Salida_avisarConversacion"
+    }
+  },
+  "$defs": {
+    "ErrorApiArm": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "enum": [
+            "no_autorizado",
+            "credencial_no_corresponde",
+            "operacion_no_encontrada",
+            "tenant_invalido",
+            "json_invalido",
+            "entrada_invalida",
+            "idempotency_key_requerida",
+            "idempotency_conflicto_parametros",
+            "idempotency_en_curso",
+            "limite_tasa_excedido",
+            "stock_insuficiente",
+            "pedido_invalido",
+            "pedido_no_existe",
+            "pedido_no_elegible",
+            "ya_pagado",
+            "ya_despachado",
+            "ya_cancelado",
+            "ya_registrado",
+            "sin_pedido_por_pagar",
+            "comprobante_ambiguo",
+            "demasiados_comprobantes",
+            "imagen_invalida",
+            "sin_pedido_pagado",
+            "ya_cotizado",
+            "sin_datos",
+            "sin_cotizacion",
+            "no_cotizada",
+            "no_es_delivery",
+            "ya_pedido",
+            "requiere_persona",
+            "items_invalidos",
+            "cantidad_excedida",
+            "cotizacion_invalida",
+            "cotizacion_vencida",
+            "cotizacion_no_vigente",
+            "cotizacion_cambiada",
+            "cotizacion_requerida",
+            "pago_en_revision",
+            "error_interno"
+          ]
+        },
+        "error": {
+          "type": "string"
+        },
+        "detalles": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "codigo",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_buscarProductos": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "texto": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Salida_buscarProductos": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "productos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              },
+              "categoria": {
+                "type": "string"
+              },
+              "marca": {
+                "type": "string"
+              },
+              "descripcion": {
+                "type": "string"
+              },
+              "precio_bs": {
+                "type": "number"
+              },
+              "stock": {
+                "type": "number"
+              },
+              "precio_mayoreo_desde_unidades": {
+                "type": "number"
+              },
+              "atributos": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "enlace": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "enlaceCategoria": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "foto": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "oferta": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "nombre": {
+                        "type": "string"
+                      },
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "porcentaje",
+                          "monto",
+                          "precio_especial",
+                          "lleva_paga"
+                        ]
+                      },
+                      "etiqueta": {
+                        "type": "string"
+                      },
+                      "desde_unidades": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "termina": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "precio_oferta_bs": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "nombre",
+                      "tipo",
+                      "etiqueta",
+                      "desde_unidades",
+                      "termina",
+                      "precio_oferta_bs"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "nombre",
+              "categoria",
+              "marca",
+              "descripcion",
+              "precio_bs",
+              "stock",
+              "precio_mayoreo_desde_unidades",
+              "atributos"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "productos"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_cotizarCarrito": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "items": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string"
+              },
+              "cantidad": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "productoId",
+              "cantidad"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "entrega": {
+          "type": "string",
+          "enum": [
+            "recojo",
+            "delivery"
+          ]
+        },
+        "zona": {
+          "type": "string"
+        },
+        "deliveryExterno": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "entrega"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_cotizarCarrito": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "const": true
+            },
+            "subtotal_bs": {
+              "type": "number"
+            },
+            "descuento_bs": {
+              "type": "number"
+            },
+            "lineas": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "productoId": {
+                    "type": "string"
+                  },
+                  "nombre": {
+                    "type": "string"
+                  },
+                  "cantidad": {
+                    "type": "number"
+                  },
+                  "precio_unitario_bs": {
+                    "type": "number"
+                  },
+                  "subtotal_bs": {
+                    "type": "number"
+                  },
+                  "precio_lista_bs": {
+                    "type": "number"
+                  },
+                  "descuento_bs": {
+                    "type": "number"
+                  },
+                  "oferta": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "nombre": {
+                            "type": "string"
+                          },
+                          "etiqueta": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "nombre",
+                          "etiqueta"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "productoId",
+                  "nombre",
+                  "cantidad",
+                  "precio_unitario_bs",
+                  "subtotal_bs"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "envio_bs": {
+              "type": "number"
+            },
+            "total_bs": {
+              "type": "number"
+            },
+            "zona": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "moneda": {
+              "type": "string"
+            },
+            "envioPorCotizar": {
+              "type": "boolean",
+              "const": false
+            }
+          },
+          "required": [
+            "ok",
+            "subtotal_bs",
+            "envio_bs",
+            "total_bs",
+            "zona",
+            "moneda",
+            "envioPorCotizar"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "const": true
+            },
+            "subtotal_bs": {
+              "type": "number"
+            },
+            "descuento_bs": {
+              "type": "number"
+            },
+            "lineas": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "productoId": {
+                    "type": "string"
+                  },
+                  "nombre": {
+                    "type": "string"
+                  },
+                  "cantidad": {
+                    "type": "number"
+                  },
+                  "precio_unitario_bs": {
+                    "type": "number"
+                  },
+                  "subtotal_bs": {
+                    "type": "number"
+                  },
+                  "precio_lista_bs": {
+                    "type": "number"
+                  },
+                  "descuento_bs": {
+                    "type": "number"
+                  },
+                  "oferta": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "nombre": {
+                            "type": "string"
+                          },
+                          "etiqueta": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "nombre",
+                          "etiqueta"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "productoId",
+                  "nombre",
+                  "cantidad",
+                  "precio_unitario_bs",
+                  "subtotal_bs"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "envio_bs": {
+              "type": "null"
+            },
+            "total_bs": {
+              "type": "number"
+            },
+            "zona": {
+              "type": "null"
+            },
+            "moneda": {
+              "type": "string"
+            },
+            "envioPorCotizar": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "ok",
+            "subtotal_bs",
+            "envio_bs",
+            "total_bs",
+            "zona",
+            "moneda",
+            "envioPorCotizar"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Entrada_crearPedido": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "reemplazar": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tipoEntrega": {
+          "type": "string",
+          "enum": [
+            "recojo",
+            "delivery"
+          ]
+        },
+        "zona": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "direccion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deliveryExterno": {
+          "type": "boolean"
+        },
+        "nombreCliente": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cantidad": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "productoId",
+              "cantidad"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "resourceId",
+        "tipoEntrega",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_crearPedido": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "codigo": {
+          "type": "string"
+        },
+        "tenantId": {
+          "type": "string"
+        },
+        "estado": {
+          "type": "string"
+        },
+        "pedidoEstado": {
+          "type": "string",
+          "enum": [
+            "creado",
+            "confirmado",
+            "completado",
+            "cancelado"
+          ]
+        },
+        "pagoEstado": {
+          "type": "string",
+          "enum": [
+            "pendiente",
+            "por_validar",
+            "pagado",
+            "rechazado",
+            "reembolsado"
+          ]
+        },
+        "tipoEntrega": {
+          "type": "string",
+          "enum": [
+            "recojo",
+            "delivery"
+          ]
+        },
+        "zona": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              },
+              "cantidad": {
+                "type": "number"
+              },
+              "precio_unitario_bs": {
+                "type": "number"
+              },
+              "subtotal_bs": {
+                "type": "number"
+              },
+              "precio_lista_bs": {
+                "type": "number"
+              },
+              "descuento_bs": {
+                "type": "number"
+              },
+              "oferta": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "nombre": {
+                        "type": "string"
+                      },
+                      "etiqueta": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "nombre",
+                      "etiqueta"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "productoId",
+              "nombre",
+              "cantidad",
+              "precio_unitario_bs",
+              "subtotal_bs"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "subtotal_bs": {
+          "type": "number"
+        },
+        "descuento_bs": {
+          "type": "number"
+        },
+        "envio_bs": {
+          "type": "number"
+        },
+        "total_bs": {
+          "type": "number"
+        },
+        "creado": {
+          "type": "string"
+        },
+        "direccion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entregaEstado": {
+          "type": "string"
+        },
+        "envioPorCotizar": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "codigo",
+        "tenantId",
+        "estado",
+        "tipoEntrega",
+        "zona",
+        "items",
+        "subtotal_bs",
+        "envio_bs",
+        "total_bs",
+        "creado"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_emitirCotizacion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "items": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "cantidad": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 100000
+              }
+            },
+            "required": [
+              "productoId",
+              "cantidad"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "tipoEntrega": {
+          "type": "string",
+          "enum": [
+            "recojo",
+            "delivery"
+          ]
+        },
+        "deliveryExterno": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "resourceId",
+        "items",
+        "tipoEntrega"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_emitirCotizacion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "quote_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "estado": {
+          "type": "string",
+          "const": "emitida"
+        },
+        "vigenteHasta": {
+          "type": "string"
+        },
+        "moneda": {
+          "type": "string"
+        },
+        "tipoEntrega": {
+          "type": "string",
+          "enum": [
+            "recojo",
+            "delivery"
+          ]
+        },
+        "lineas": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              },
+              "cantidad": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "precio_unitario_bs": {
+                "type": "number"
+              },
+              "subtotal_bs": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "productoId",
+              "nombre",
+              "cantidad",
+              "precio_unitario_bs",
+              "subtotal_bs"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "subtotal_bs": {
+          "type": "number"
+        },
+        "envio_bs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "envioPorCotizar": {
+          "type": "boolean"
+        },
+        "total_bs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ok",
+        "quote_id",
+        "version",
+        "estado",
+        "vigenteHasta",
+        "moneda",
+        "tipoEntrega",
+        "lineas",
+        "subtotal_bs",
+        "envio_bs",
+        "envioPorCotizar",
+        "total_bs"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_confirmarCotizacion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "quote_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reemplazar": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30
+          }
+        },
+        "direccion": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resourceId",
+        "quote_id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_confirmarCotizacion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "codigo": {
+          "type": "string"
+        },
+        "tenantId": {
+          "type": "string"
+        },
+        "estado": {
+          "type": "string"
+        },
+        "pedidoEstado": {
+          "type": "string",
+          "enum": [
+            "creado",
+            "confirmado",
+            "completado",
+            "cancelado"
+          ]
+        },
+        "pagoEstado": {
+          "type": "string",
+          "enum": [
+            "pendiente",
+            "por_validar",
+            "pagado",
+            "rechazado",
+            "reembolsado"
+          ]
+        },
+        "tipoEntrega": {
+          "type": "string",
+          "enum": [
+            "recojo",
+            "delivery"
+          ]
+        },
+        "zona": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              },
+              "cantidad": {
+                "type": "number"
+              },
+              "precio_unitario_bs": {
+                "type": "number"
+              },
+              "subtotal_bs": {
+                "type": "number"
+              },
+              "precio_lista_bs": {
+                "type": "number"
+              },
+              "descuento_bs": {
+                "type": "number"
+              },
+              "oferta": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "nombre": {
+                        "type": "string"
+                      },
+                      "etiqueta": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "nombre",
+                      "etiqueta"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "productoId",
+              "nombre",
+              "cantidad",
+              "precio_unitario_bs",
+              "subtotal_bs"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "subtotal_bs": {
+          "type": "number"
+        },
+        "descuento_bs": {
+          "type": "number"
+        },
+        "envio_bs": {
+          "type": "number"
+        },
+        "total_bs": {
+          "type": "number"
+        },
+        "creado": {
+          "type": "string"
+        },
+        "direccion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entregaEstado": {
+          "type": "string"
+        },
+        "envioPorCotizar": {
+          "type": "boolean"
+        },
+        "quote_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "version": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "codigo",
+        "tenantId",
+        "estado",
+        "tipoEntrega",
+        "zona",
+        "items",
+        "subtotal_bs",
+        "envio_bs",
+        "total_bs",
+        "creado",
+        "quote_id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_estadoDePedido": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "codigo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "resourceId"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_estadoDePedido": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "pedidos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "codigo": {
+                "type": "string"
+              },
+              "estado": {
+                "type": "string"
+              },
+              "pedidoEstado": {
+                "type": "string",
+                "enum": [
+                  "creado",
+                  "confirmado",
+                  "completado",
+                  "cancelado"
+                ]
+              },
+              "pagoEstado": {
+                "type": "string",
+                "enum": [
+                  "pendiente",
+                  "por_validar",
+                  "pagado",
+                  "rechazado",
+                  "reembolsado"
+                ]
+              },
+              "situacion": {
+                "type": "string"
+              },
+              "tipoEntrega": {
+                "type": "string"
+              },
+              "zona": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "entrega": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "productoId": {
+                      "type": "string"
+                    },
+                    "nombre": {
+                      "type": "string"
+                    },
+                    "cantidad": {
+                      "type": "number"
+                    },
+                    "precio_unitario_bs": {
+                      "type": "number"
+                    },
+                    "subtotal_bs": {
+                      "type": "number"
+                    },
+                    "descuento_bs": {
+                      "type": "number"
+                    },
+                    "oferta_nombre": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "nombre",
+                    "cantidad"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "subtotal_bs": {
+                "type": "number"
+              },
+              "total_bs": {
+                "type": "number"
+              },
+              "delivery": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "estado": {
+                        "type": "string",
+                        "enum": [
+                          "pendiente_datos",
+                          "pendiente",
+                          "cotizada",
+                          "por_pagar",
+                          "por_validar",
+                          "aceptada",
+                          "pedida"
+                        ]
+                      },
+                      "faltan": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "costoEnvioBs": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "transportista": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "modalidadPago": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "directo",
+                              "tienda"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "estado",
+                      "faltan",
+                      "costoEnvioBs",
+                      "transportista",
+                      "modalidadPago"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "codigo",
+              "estado",
+              "situacion",
+              "tipoEntrega",
+              "zona",
+              "entrega",
+              "items",
+              "total_bs"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "pedidos"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_registrarComprobante": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "imagenBase64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000000
+        },
+        "datosLeidos": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "montoBs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "fechaOperacion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "nroOperacion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "destinatario": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pedidoCodigo": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 30
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "concepto": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "pedido",
+                "envio"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resourceId",
+        "imagenBase64"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_registrarComprobante": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "comprobanteId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "pedidoCodigo": {
+          "type": "string"
+        },
+        "totalBs": {
+          "type": "number"
+        },
+        "montoLeidoBs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "validaciones": {
+          "type": "object",
+          "properties": {
+            "legible": {
+              "type": "boolean"
+            },
+            "monto_ok": {
+              "type": "boolean"
+            },
+            "destinatario_ok": {
+              "type": "boolean"
+            },
+            "operacion_nueva": {
+              "type": "boolean"
+            },
+            "fecha_ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "legible",
+            "monto_ok",
+            "destinatario_ok",
+            "operacion_nueva",
+            "fecha_ok"
+          ],
+          "additionalProperties": false
+        },
+        "concepto": {
+          "type": "string",
+          "enum": [
+            "pedido",
+            "envio"
+          ]
+        },
+        "estado": {
+          "type": "string",
+          "const": "por_validar"
+        }
+      },
+      "required": [
+        "ok",
+        "comprobanteId",
+        "pedidoCodigo",
+        "totalBs",
+        "montoLeidoBs",
+        "validaciones",
+        "concepto",
+        "estado"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_cancelarPedido": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "codigo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        }
+      },
+      "required": [
+        "resourceId",
+        "codigo"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_cancelarPedido": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "codigo": {
+          "type": "string"
+        },
+        "stockRestaurado": {
+          "type": "boolean"
+        },
+        "pagoPendienteDeRevision": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "codigo",
+        "stockRestaurado"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_modificarPedido": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "codigo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "agregar": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cantidad": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 10000
+              }
+            },
+            "required": [
+              "productoId",
+              "cantidad"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "quitar": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "cantidades": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cantidad": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              }
+            },
+            "required": [
+              "productoId",
+              "cantidad"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "tipoEntrega": {
+          "type": "string",
+          "enum": [
+            "recojo",
+            "delivery"
+          ]
+        },
+        "direccion": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resourceId",
+        "codigo"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_modificarPedido": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "pedido": {
+          "type": "object",
+          "properties": {
+            "codigo": {
+              "type": "string"
+            },
+            "tenantId": {
+              "type": "string"
+            },
+            "estado": {
+              "type": "string"
+            },
+            "pedidoEstado": {
+              "type": "string",
+              "enum": [
+                "creado",
+                "confirmado",
+                "completado",
+                "cancelado"
+              ]
+            },
+            "pagoEstado": {
+              "type": "string",
+              "enum": [
+                "pendiente",
+                "por_validar",
+                "pagado",
+                "rechazado",
+                "reembolsado"
+              ]
+            },
+            "tipoEntrega": {
+              "type": "string",
+              "enum": [
+                "recojo",
+                "delivery"
+              ]
+            },
+            "zona": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "productoId": {
+                    "type": "string"
+                  },
+                  "nombre": {
+                    "type": "string"
+                  },
+                  "cantidad": {
+                    "type": "number"
+                  },
+                  "precio_unitario_bs": {
+                    "type": "number"
+                  },
+                  "subtotal_bs": {
+                    "type": "number"
+                  },
+                  "precio_lista_bs": {
+                    "type": "number"
+                  },
+                  "descuento_bs": {
+                    "type": "number"
+                  },
+                  "oferta": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "nombre": {
+                            "type": "string"
+                          },
+                          "etiqueta": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "nombre",
+                          "etiqueta"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "productoId",
+                  "nombre",
+                  "cantidad",
+                  "precio_unitario_bs",
+                  "subtotal_bs"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "subtotal_bs": {
+              "type": "number"
+            },
+            "descuento_bs": {
+              "type": "number"
+            },
+            "envio_bs": {
+              "type": "number"
+            },
+            "total_bs": {
+              "type": "number"
+            },
+            "creado": {
+              "type": "string"
+            },
+            "direccion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "entregaEstado": {
+              "type": "string"
+            },
+            "envioPorCotizar": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "codigo",
+            "tenantId",
+            "estado",
+            "tipoEntrega",
+            "zona",
+            "items",
+            "subtotal_bs",
+            "envio_bs",
+            "total_bs",
+            "creado"
+          ],
+          "additionalProperties": false
+        },
+        "cambios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              },
+              "antes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "despues": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "productoId",
+              "nombre",
+              "antes",
+              "despues"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "entrega": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "antes": {
+                  "type": "string",
+                  "enum": [
+                    "recojo",
+                    "delivery"
+                  ]
+                },
+                "despues": {
+                  "type": "string",
+                  "enum": [
+                    "recojo",
+                    "delivery"
+                  ]
+                }
+              },
+              "required": [
+                "antes",
+                "despues"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "pedido",
+        "cambios",
+        "entrega"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_solicitarDevolucion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pedidoCodigo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "motivo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "items": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productoId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cantidad": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "productoId",
+              "cantidad"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "resourceId",
+        "pedidoCodigo",
+        "motivo",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_solicitarDevolucion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "devolucionId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "montoEstimadoBs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ok",
+        "devolucionId",
+        "montoEstimadoBs"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_registrarDatosDelivery": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "texto": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "pedidoCodigo": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 30
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resourceId",
+        "texto"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_registrarDatosDelivery": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "pedidoCodigo": {
+          "type": "string"
+        },
+        "estado": {
+          "type": "string"
+        },
+        "faltan": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "recibido": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "ok",
+        "pedidoCodigo",
+        "estado",
+        "faltan",
+        "recibido"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_elegirPagoEnvio": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modalidad": {
+          "type": "string",
+          "enum": [
+            "directo",
+            "tienda"
+          ]
+        },
+        "pedidoCodigo": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 30
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resourceId",
+        "modalidad"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_elegirPagoEnvio": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "pedidoCodigo": {
+          "type": "string"
+        },
+        "estado": {
+          "type": "string",
+          "enum": [
+            "aceptada",
+            "por_pagar"
+          ]
+        },
+        "modalidad": {
+          "type": "string",
+          "enum": [
+            "directo",
+            "tienda"
+          ]
+        },
+        "montoBs": {
+          "type": "number"
+        },
+        "transportista": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "pedidoCodigo",
+        "estado",
+        "modalidad",
+        "montoBs",
+        "transportista"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_pasarARecojo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "pedidoCodigo": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 30
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resourceId"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_pasarARecojo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "pedidoCodigo": {
+          "type": "string"
+        },
+        "tipoEntrega": {
+          "type": "string",
+          "const": "recojo"
+        }
+      },
+      "required": [
+        "ok",
+        "pedidoCodigo",
+        "tipoEntrega"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_consultarPoliticas": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "texto": {
+          "type": "string"
+        },
+        "k": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "texto"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_consultarPoliticas": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "hallazgos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "number"
+              },
+              "fuenteId": {
+                "type": "number"
+              },
+              "titulo": {
+                "type": "string"
+              },
+              "texto": {
+                "type": "string"
+              },
+              "puntaje": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "fuenteId",
+              "titulo",
+              "texto",
+              "puntaje"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "hallazgos"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_consultarOfertas": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "texto": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "productoIds": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Salida_consultarOfertas": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ofertas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "nombre": {
+                "type": "string"
+              },
+              "tipo": {
+                "type": "string",
+                "enum": [
+                  "porcentaje",
+                  "monto",
+                  "precio_especial",
+                  "lleva_paga"
+                ]
+              },
+              "etiqueta": {
+                "type": "string"
+              },
+              "desde_unidades": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "termina": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "descripcion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "alcance": {
+                "type": "string",
+                "enum": [
+                  "producto",
+                  "categoria",
+                  "tienda"
+                ]
+              },
+              "inicia": {
+                "type": "string"
+              },
+              "productos": {
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "nombre": {
+                      "type": "string"
+                    },
+                    "precio_bs": {
+                      "type": "number"
+                    },
+                    "precio_oferta_bs": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "nombre",
+                    "precio_bs",
+                    "precio_oferta_bs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "id",
+              "nombre",
+              "tipo",
+              "etiqueta",
+              "desde_unidades",
+              "termina",
+              "descripcion",
+              "alcance",
+              "inicia",
+              "productos"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "ofertas"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_informacionNegocio": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "Salida_informacionNegocio": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "nombre": {
+          "type": "string"
+        },
+        "rubro": {
+          "type": "string"
+        },
+        "delivery": {
+          "type": "boolean"
+        },
+        "direccion": {
+          "type": "string"
+        },
+        "ubicacionLink": {
+          "type": "string"
+        },
+        "horarioTexto": {
+          "type": "string"
+        },
+        "recojoDireccion": {
+          "type": "string"
+        },
+        "recojoHorario": {
+          "type": "string"
+        },
+        "metodosPago": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tipo": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              },
+              "detalle": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tipo",
+              "nombre",
+              "detalle"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "qr": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "mime": {
+                  "type": "string"
+                },
+                "base64": {
+                  "type": "string"
+                },
+                "vigenteHasta": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mime",
+                "base64",
+                "vigenteHasta"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enlaceTienda": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "nombre",
+        "rubro",
+        "delivery",
+        "direccion",
+        "ubicacionLink",
+        "horarioTexto",
+        "recojoDireccion",
+        "recojoHorario",
+        "metodosPago",
+        "qr"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_pedirPersona": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "resumen": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "detalle": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pedidoCodigo": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 30
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resourceId",
+        "resumen"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_pedirPersona": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "tareaId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "motivo": {
+          "type": "string",
+          "const": "atencion_cliente"
+        }
+      },
+      "required": [
+        "ok",
+        "tareaId",
+        "motivo"
+      ],
+      "additionalProperties": false
+    },
+    "Entrada_avisarConversacion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "conversacionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "nombre": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 120
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "estado": {
+          "type": "string",
+          "enum": [
+            "agente",
+            "pide_persona",
+            "tomada"
+          ]
+        },
+        "tomadaPor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 120
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ultimoAutor": {
+          "type": "string",
+          "enum": [
+            "cliente",
+            "agente",
+            "persona",
+            "sistema"
+          ]
+        },
+        "vistaPrevia": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ultimoEn": {
+          "type": "string"
+        },
+        "pidePersona": {
+          "type": "boolean"
+        },
+        "motivo": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "conversacionId",
+        "resourceId",
+        "estado",
+        "ultimoAutor",
+        "vistaPrevia",
+        "ultimoEn"
+      ],
+      "additionalProperties": false
+    },
+    "Salida_avisarConversacion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
