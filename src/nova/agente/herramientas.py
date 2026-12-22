@@ -21,6 +21,7 @@ from nova.arm.client import ArmApiError, ArmUnavailableError, OrderSystem
 from nova.execution.arm_tools import tool_registrar_comprobante
 from nova.execution.commerce_flow import normalize
 from nova.execution.receipt_extractor import extracted_to_arm_datos
+from nova.security.molestia import es_vulgar
 
 logger = structlog.get_logger(__name__)
 
@@ -378,6 +379,7 @@ class Turno:
     comprobante_registrado: bool = False
     comprobante_error: str = ""
     inyeccion_en_foto: bool = False
+    qr_empujado: bool = False  # el QR del pedido va en esta respuesta sin que lo pidiera
 
     def _paso(self, nombre: str) -> str:
         return f"{nombre}:{len(self.usadas)}"
@@ -588,7 +590,7 @@ def _nombre_dicho(t: Turno, propuesto: str) -> str:
     """
     limpio = " ".join(propuesto.replace("*", " ").split())[:80].strip(" .,;:")
     palabras = [w for w in normalize(limpio).split() if len(w) >= 2]
-    if len(limpio) < 2 or not palabras:
+    if len(limpio) < 2 or not palabras or es_vulgar(limpio):
         return ""
     fuentes = normalize(f"{t.charla_cliente}\n{t.texto_cliente}\n{t.contexto}")
     if not all(re.search(rf"\b{re.escape(w)}\b", fuentes) for w in palabras):
@@ -745,6 +747,9 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             return {"ok": True, "fotos_enviadas": [detalle for _, detalle in del_tema]}
         f = fotos[min(cual, len(fotos)) - 1]
         t.imagen = {"image_url": str(f.url), "mime_type": f.mime}
+        if nombre_foto := venta.tema_de(f.texto)[1]:
+            # Suelta y con su nombre: no sale recortada y se sabe que ya la vio.
+            t.imagen = {"fotos": [{**t.imagen, "caption": nombre_foto}]}
         return {"ok": True, "foto_enviada": True, "descripcion": f.texto, "hay": len(fotos)}
 
     if nombre == "armar_pedido":
@@ -838,6 +843,9 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         pedido_nuevo = modificado.pedido
         lineas_txt = [f"{int(i.cantidad)} × {i.nombre}" for i in pedido_nuevo.items]
         t.nota_memoria["ultimo_pedido"] = f"{pedido_nuevo.codigo}: {', '.join(lineas_txt)}"
+        for abierto in t.pedidos_abiertos:  # el cobro de este turno usa el total nuevo
+            if abierto["codigo"] == pedido_nuevo.codigo:
+                abierto["total_bs"] = pedido_nuevo.total_bs
         return {
             "ok": True,
             "codigo": pedido_nuevo.codigo,
@@ -1049,7 +1057,7 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         return salida_comp
 
     if nombre == "fuera_de_tema":
-        t.fuera_de_tema = 2 if e.get("tipo") == "insulto_o_acoso" else 1
+        t.fuera_de_tema = max(t.fuera_de_tema, 2 if e.get("tipo") == "insulto_o_acoso" else 1)
         return {
             "ok": True,
             "nota": (

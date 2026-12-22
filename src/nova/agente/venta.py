@@ -39,7 +39,7 @@ _NO_VENDER = re.compile(
     r"\b(reclam\w*|reembols\w*|devoluci\w*|devolv\w*|cancel\w*|anul\w*|estafa\w*|queja\w*|pin|"
     r"no (me )?(funciona|llega|llego|abre|sirve|deja|carga)|ya pague|comprobante|"
     r"no,? gracias|no (lo |la )?quiero|no me interesa|no me escrib\w*|deje de|dejen de|"
-    r"chau|adios|hasta luego)\b"
+    r"chau|adios|hasta luego)\b|^\W*(no|nada|ningun[oa])\b\W*$"
 )
 _NOMBRE = re.compile(r"\ba nombre de quien\b|\b(su|tu) nombre\b|\bcomo se llama\b")
 _ES_PREGUNTA = re.compile(r"^(cuant|cual|que|quien|como|donde|a nombre)\w*\b")
@@ -75,11 +75,37 @@ _NO_PIDE_PAGAR = re.compile(
     r"(credito|debito)|vencid\w*|otr[oa] qr)\b"
 )
 _OFRECE_QR = re.compile(r"\b(paso|pase|envi\w+|mand\w+|pagar\w*)\b[^?]*\bqr\b|\bqr\b[^?]*\bpag\w+")
-_BLOQUE_QR = re.compile(r"\bqr de esta imagen\b|\bcomo pagar\*")
+_BLOQUE_QR = re.compile(r"\bqr de esta imagen\b|\bqr para pagar el pedido\b|\bcomo pagar\*")
 _PROMETE_QR = re.compile(
     r"\b(aqui (tiene|tienes|esta|le|te|va)|(le|te) (paso|envio|mando|dejo|comparto))\b"
     r"[^.?!\n]{0,40}\bqr\b"
 )
+
+
+_DELICADO = re.compile(
+    r"\b(fallec\w*|murio|muri[oe]\w*|se nos fue|velorio|luto|duelo|entierro|hospital\w*|"
+    r"enferm\w*|cancer|accidente)\b"
+)
+
+
+def es_delicado(texto_cliente: str) -> bool:
+    """Cuenta algo doloroso: se responde con cuidado, sin fotos ni cobros automáticos."""
+    return bool(_DELICADO.search(plano(texto_cliente)))
+
+
+def pie_del_qr(codigo: str, total: str) -> str:
+    return f"💳 QR para pagar el pedido *{codigo}*: {total}"
+
+
+def lleva_qr(mensaje: str) -> bool:
+    """Ese mensaje del agente iba con el QR (el bloque de cobro o el QR suelto)."""
+    return bool(re.search(r"qr de esta imagen|qr para pagar el pedido", plano(mensaje)))
+
+
+def cierre_con_qr(trato: str) -> str:
+    if trato == "usted":
+        return "Con el QR ya puede pagar 👆 ¿Me manda la foto del comprobante?"
+    return "Con el QR ya puedes pagar 👆 ¿Me mandas la foto del comprobante?"
 
 
 def pide_pagar(texto_cliente: str) -> bool:
@@ -131,7 +157,8 @@ _PIDE_TEMA = {
     ),
     "panel": re.compile(
         r"\b(panel\w*|disenar\w*|personali[zs]\w*|(mis|sus|las|nuestras) fotos|"
-        r"como (se |la |lo |las )?(hag\w*|hace\w*|arm\w*|edit\w*|cre[ao]\w*))\b"
+        r"como (se |la |lo |las )?(hag\w*|hace\w*|arm\w*|edit\w*|cre[ao]\w*)|"
+        r"(facil|dificil|complicad[oa]) (de )?(hacer|armar|usar|editar)\w*)\b"
     ),
     "como_llega": re.compile(
         r"\bcomo (le |me |se |les |lo |la )?(va a |van a )?"
@@ -142,6 +169,18 @@ _NO_ES_TEMA = re.compile(
     r"\b(comprobante|qr|pag\w*|pin|transferencia|compr\w*|pedid\w*|pedir\w*|precio|cuesta\w*|"
     r"tarda\w*|demora\w*)\b"
 )
+
+
+def sin_tema_suelto(texto: str) -> tuple[str, str]:
+    """Quita las líneas que son solo el nombre de un tema («como_llega») y dice cuál era."""
+    tema, quedan = "", []
+    for linea in texto.split("\n"):
+        clave = plano(linea).strip(" *_[]:.").replace(" ", "_")
+        if clave in TEMAS:
+            tema = tema or clave
+        else:
+            quedan.append(linea)
+    return "\n".join(quedan).strip(), tema
 
 
 def tema_de(texto: str | None) -> tuple[str, str]:
@@ -294,8 +333,20 @@ def pregunta_floja(pregunta: str) -> bool:
 
 
 def sin_pregunta_floja(texto: str) -> str:
+    return sin_ultima_pregunta(texto) if pregunta_floja(pregunta_final(texto)) else texto
+
+
+def pide_cantidad(texto: str) -> bool:
+    return bool(re.search(r"\bcuant[ao]s\b", pregunta_final(texto)))
+
+
+def pide_nombre(texto: str) -> bool:
+    return bool(_NOMBRE.search(pregunta_final(texto)))
+
+
+def sin_ultima_pregunta(texto: str) -> str:
     halladas = _PREGUNTA.findall(texto)
-    if not halladas or not pregunta_floja(plano(halladas[-1])):
+    if not halladas:
         return texto
     antes, _, despues = texto.rpartition(halladas[-1])
     return (antes.rstrip() + despues.rstrip()).strip()

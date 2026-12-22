@@ -13,6 +13,7 @@ from nova.execution.commerce_flow import normalize, product_tokens
 from nova.security.pii import mask_pii
 
 MAX_TRANSCRIPT = 400
+MAX_PIE_DE_FOTO = 100
 
 _BACK_REFERENCE_RE = re.compile(
     r"\b(antes|al principio|al inicio|hace rato|la otra vez|el otro dia|me dijiste|te dije|"
@@ -74,6 +75,15 @@ async def load_transcript(
     transcript: list[dict[str, str]] = []
     for row in reversed(rows):
         body = str(row["body"] or "").strip() or _PLACEHOLDERS.get(str(row["kind"]), "")
+        if (
+            row["role"] == "assistant"
+            and row["kind"] == "image"
+            and len(body) <= MAX_PIE_DE_FOTO
+            and "\n" not in body
+            and not body.startswith("[")
+        ):
+            # Suelto, el agente lo tomaba por texto suyo y lo copiaba en sus respuestas.
+            body = f"[envió una foto: {body}]"
         if body:
             masked = mask_pii(body)
             if str(row["role"]) == "assistant" and str(row.get("author_role") or "") == "human":

@@ -71,7 +71,9 @@ from nova.security.handoff import escalate_conversation_to_human, is_conversatio
 from nova.security.molestia import (
     MOTIVO_CORTE,
     anotar_turno,
+    hay_que_avisar,
     hay_que_cortar,
+    mensaje_de_aviso,
     mensaje_de_corte,
 )
 from nova.security.rate_limit import check_message_limit
@@ -196,7 +198,9 @@ def reply_payload(reply_text: str, turn_out: dict[str, Any]) -> dict[str, Any]:
     imagen = turn_out.get("outbound_image")
     if isinstance(imagen, dict) and imagen.get("video_url"):
         # Va el video y, después, el texto con sus botones: WhatsApp no admite botones en un video.
-        siguen = reply_payload(reply_text, {**turn_out, "outbound_image": None})
+        # Detrás del video pueden ir fotos sueltas (o el QR) antes del texto.
+        fotos = {"fotos": imagen["fotos"]} if imagen.get("fotos") else None
+        siguen = reply_payload(reply_text, {**turn_out, "outbound_image": fotos})
         return {
             **siguen,
             "delivery_mode": "video",
@@ -575,6 +579,10 @@ async def process_conversation_turn(
                     )
                     if hay_que_cortar(seguidos):
                         return await _cortar(seguidos)
+                    if hay_que_avisar(seguidos, 1):
+                        return _text_reply(
+                            mensaje_de_aviso(await _nombre_de_la_tienda(resolved_arm, tenant_id))
+                        )
                 if inbound.notices == [GREETING]:
                     notice = await _saludo_de_la_tienda(resolved_arm, tenant_id)
                 # El mismo aviso dos veces seguidas no ayuda: el cliente ya lo leyó.
@@ -828,14 +836,24 @@ async def process_conversation_turn(
                     recent_messages=[joined_text] if joined_text else [],
                 )
 
+            peso = int(turn_out.get("fuera_de_tema") or 0)
             seguidos = await anotar_turno(
                 conn,
                 tenant_id=tenant_id,
                 conversation_id=conv_db_id,
-                peso=int(turn_out.get("fuera_de_tema") or 0),
+                peso=peso,
+                avance=peso == 0
+                and bool(
+                    turn_out.get("pending_cart")
+                    or turn_out.get("commerce_action") == "order_created"
+                ),
             )
             if hay_que_cortar(seguidos) and not handoff_triggered:
                 return await _cortar(seguidos)
+            if hay_que_avisar(seguidos, peso) and not handoff_triggered:
+                return _text_reply(
+                    mensaje_de_aviso(await _nombre_de_la_tienda(resolved_arm, tenant_id))
+                )
 
             reply_text = remembered_reply
             if notice and reply_text:
