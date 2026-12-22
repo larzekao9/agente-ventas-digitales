@@ -252,5 +252,6 @@ def formas_de_pago(metodos: Iterable[Any], *, con_qr: bool) -> str:
         filas.append(f"• *{m.nombre}*: {m.detalle}")
     if con_qr:
         filas.append("Le envío el QR en esta imagen.")
+        filas.append("El QR no trae el monto: al pagar, escriba el total exacto de su pedido.")
     filas.append("Cuando pague, mándeme por aquí la foto del comprobante y una persona lo valida.")
     return "\n".join(filas)
