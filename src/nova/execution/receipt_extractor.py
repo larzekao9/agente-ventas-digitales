@@ -65,8 +65,10 @@ class ExtractedReceipt(BaseModel):
 
 
 _CLASSIFY_PROMPT = """Miras una foto que un cliente envió a una tienda. Devuelve SOLO JSON:
-{"tipo": "comprobante" | "producto" | "oferta" | "otro", "objeto": "nombre corto en español"}
-- comprobante: captura o foto de un pago, transferencia, depósito o QR.
+{"tipo": "comprobante" | "qr" | "producto" | "oferta" | "otro", "objeto": "nombre corto en español"}
+- comprobante: captura o foto de un pago, transferencia o depósito YA HECHO (dice que se pagó, el
+  monto, la fecha o el número de operación).
+- qr: el código QR para cobrar, solo, sin un pago hecho (monto 0.00 o vacío, «vence el…»).
 - producto: foto o dibujo de una cosa (herramienta, pieza, artículo) sin datos de un pago.
 - oferta: volante, afiche o captura de una publicación con precios, ofertas o descuentos.
 - objeto: solo si es producto, qué es, en una a tres palabras.
@@ -190,8 +192,8 @@ class OllamaVisionReceiptExtractor:
             return ("producto", clean_object_name(parsed.get("objeto")))
         if tipo == "oferta":
             return ("oferta", "")
-        if tipo == "otro":
-            return ("otro", "")
+        if tipo in ("otro", "qr"):
+            return (tipo, "")
         return ("comprobante", "")
 
     async def product_in_photo(self, image_bytes: bytes) -> str:
@@ -273,7 +275,7 @@ class ClaudeVisionReceiptExtractor:
         tipo = str(parsed.get("tipo") or "").strip().lower()
         if tipo == "producto":
             return ("producto", clean_object_name(parsed.get("objeto")))
-        if tipo in ("oferta", "otro"):
+        if tipo in ("oferta", "otro", "qr"):
             return (tipo, "")
         return ("comprobante", "")
 

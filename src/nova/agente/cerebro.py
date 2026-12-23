@@ -128,6 +128,10 @@ Cómo trabajas:
   Al recibirla, usa `registrar_comprobante` y responde que una persona lo revisará.
   Tú NUNCA confirmas un pago ni entregas enlaces o PIN inventados: los accesos se envían solos
   cuando una persona aprueba el pago.
+- El QR se paga desde la app del banco: pagar con QR → subir imagen → elegir la foto. Tocar la foto
+  no paga, y no tiene que ver con el navegador ni la computadora. Sin la app, puede reenviarle el
+  QR a un familiar. Puede pagar a cualquier hora y más tarde: su pedido queda guardado (el horario
+  es solo de cuando una persona revisa los pagos).
 - Si el QR está vencido o no disponible, toma el interés del cliente y usa `pasar_a_persona`.
 - Reembolsos: revisa sus pedidos con `mis_pedidos` y usa `pedir_devolucion` con lo que haya
   dicho como motivo (si no dio ninguno, pregúntalo una sola vez). Di que una persona lo revisa;
@@ -550,6 +554,14 @@ _MOTIVOS = {
         "armaste un resumen y preguntaste si confirma sin usar `armar_pedido`; úsalo (el sistema "
         "muestra el resumen) y solo invita a confirmar"
     ),
+    "pago_no_recibido": (
+        "dijiste que recibiste o registraste su pago y no hay ningún comprobante: el pedido sigue "
+        "sin pagar. Explícale cómo pagarlo y pide la captura del pago"
+    ),
+    "explica_mal_el_qr": (
+        "explicaste mal cómo se paga: la foto del QR no se toca ni se abre en un navegador; se "
+        "sube en la app del banco (pagar con QR → subir imagen → elegir la foto)"
+    ),
     "pedido_sin_armar": (
         "dijiste que estás armando el pedido, pero no llamaste a `armar_pedido`: no existe ningún "
         "pedido. Si ya sabes cuántas y a nombre de quién, llámalo ahora; si falta un dato, "
@@ -759,6 +771,16 @@ def _revisar(texto: str, t: Turno, permitido: str) -> list[str]:
     sin_pedido = sin_pedido and not _OTRA_GESTION.search(plano)
     if sin_pedido and _en_venta(t) and venta.dice_que_arma(texto):
         promesas.append("pedido_sin_armar")
+    if t.pedidos_abiertos and venta.explica_mal_el_qr(texto):
+        promesas.append("explica_mal_el_qr")
+    # `pedidos_abiertos` son los que no tienen un pago en revisión: ahí no hay nada recibido.
+    if (
+        t.pedidos_abiertos
+        and not t.comprobante_registrado
+        and "mis_pedidos" not in t.usadas
+        and venta.dice_que_recibio_el_pago(texto)
+    ):
+        promesas.append("pago_no_recibido")
     return [*([] if revision.ok else revision.violations), *promesas]
 
 
@@ -890,6 +912,42 @@ async def _bloque_de_cobro(t: Turno) -> bool:
     pedidos = [f"🧾 Pedido *{p['codigo']}*: {vistas.bs(p['total_bs'])}" for p in t.pedidos_abiertos]
     t.vistas = ["\n\n".join(x for x in ("\n".join(pedidos), *t.vistas) if x)]
     return True
+
+
+def _total_por_pagar(t: Turno) -> str:
+    if not t.pedidos_abiertos:
+        return "el total exacto"
+    return vistas.bs(t.pedidos_abiertos[-1]["total_bs"])
+
+
+async def _ayudar_a_pagar(t: Turno, transcript: list[dict[str, str]], trato: str) -> str:
+    """Quiere pagar y no le sale: los pasos los escribe el código; si ni así, una persona.
+
+    Caso real: «en galería está la foto, no quiere entrar» → «toque la foto para pagar», tres veces.
+    """
+    devolvio_qr = t.tipo_foto == "qr"
+    if not t.pedidos_abiertos or t.carrito or t.pendiente or (t.foto and not devolvio_qr):
+        return ""
+    if not devolvio_qr and (
+        not venta.no_logra_pagar(t.texto_cliente) or PERSON_RE.search(normalize(t.texto_cliente))
+    ):
+        return ""
+    if venta.ya_explico_como_pagar(transcript):
+        codigo = t.pedidos_abiertos[-1]["codigo"]
+        resumen = f"No logra pagar el QR del pedido {codigo}: «{t.texto_cliente.strip()[:200]}»"
+        await ejecutar(t, "pasar_a_persona", {"resumen": resumen, "codigo": codigo})
+        if t.pasar_a_persona:
+            return _AVISO_PERSONA[trato]
+    pasos = venta.ayuda_para_pagar(trato, _total_por_pagar(t))
+    if not devolvio_qr:
+        if venta.no_tiene_qr(t.texto_cliente):
+            with contextlib.suppress(Exception):  # sin el QR, los pasos igual sirven
+                info = await t.arm.get_business_info(tenant_id=t.tenant_id)
+                if info.qr is not None:
+                    t.imagen = {"image_base64": info.qr.base64, "mime_type": info.qr.mime}
+        return pasos
+    esto = "Esta foto es el QR para pagar, todavía no es el comprobante 😊"
+    return f"{esto}\n\n{pasos}"
 
 
 async def _cobrar(t: Turno, transcript: list[dict[str, str]], trato: str) -> str:
@@ -1303,7 +1361,7 @@ async def turno_con_herramientas(
             except Exception as exc:
                 logger.warning("foto_clasificador_fallo", error=str(exc)[:200])
                 tipo, objeto = "comprobante", ""
-            if tipo not in ("comprobante", "producto", "otro", "oferta"):
+            if tipo not in ("comprobante", "producto", "otro", "oferta", "qr"):
                 tipo, objeto = "comprobante", ""
             t.tipo_foto, t.objeto_foto = tipo, objeto
             if tipo != "comprobante" and t.lectura is not None:
@@ -1357,7 +1415,7 @@ async def turno_con_herramientas(
                     ),
                 }
             )
-        elif t.tipo_foto == "otro":
+        elif t.tipo_foto in ("otro", "qr"):
             ultimo_mensaje = user_input.strip() or "[foto]"
             sistema.append(
                 {
@@ -1379,7 +1437,13 @@ async def turno_con_herramientas(
                     ),
                 }
             )
-    cobro = await _cobrar(t, transcript, settings.agent_trato)
+    cobro = await _ayudar_a_pagar(t, transcript, settings.agent_trato)
+    cobro = cobro or await _cobrar(t, transcript, settings.agent_trato)
+    if not cobro and t.pedidos_abiertos and not (t.foto or t.carrito or t.pendiente):
+        # Con la IA real, un «listo» se volvía «ya registré su comprobante».
+        ultimo = next((m["content"] for m in reversed(transcript) if m["role"] == "assistant"), "")
+        if venta.solo_asiente(user_input, ultimo):
+            cobro = venta.espera_el_comprobante(settings.agent_trato)
     mostrado = "" if cobro else await _mostrar_tema(t)
     apertura = "" if cobro or mostrado else await _abrir_venta(t, transcript)
     if mostrado or apertura:
@@ -1399,6 +1463,8 @@ async def turno_con_herramientas(
     if not texto and t.tipo_foto == "comprobante" and _SOLO_COMPROBANTE(user_input):
         await ejecutar(t, "registrar_comprobante", {})
         texto = _respuesta_comprobante(t, settings)
+        if t.tipo_foto == "qr":
+            texto = await _ayudar_a_pagar(t, transcript, settings.agent_trato)
     forzado = bool(texto)
     if not forzado:
         texto, t.botones = sacar_opciones(await _conversar_o_cerrar(gateway, t, sistema, mensajes))
@@ -1432,6 +1498,9 @@ async def turno_con_herramientas(
         problemas = _revisar_todo(texto, t, charla, transcript) if texto else ["sin_texto"]
         # La forma se pide una vez; si no salió perfecta, la respuesta igual sirve.
         problemas = [p for p in problemas if p not in ("texto_apretado", "texto_largo")]
+        if {"explica_mal_el_qr", "pago_no_recibido"} & set(problemas):
+            texto = venta.ayuda_para_pagar(settings.agent_trato, _total_por_pagar(t))
+            problemas = []
         if "pedido_sin_armar" in problemas:
             # Falta un dato: se quita la frase falsa y el cierre pregunta lo que falta.
             texto = venta.sin_decir_que_arma(texto)

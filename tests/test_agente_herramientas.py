@@ -924,7 +924,7 @@ async def test_al_confirmar_muestra_el_pedido_y_como_pagar_con_el_qr() -> None:
     respuesta = out["reply_text"]
     assert respuesta.startswith("¡Listo, gracias por su compra!")
     assert "✅ *PEDIDO P-0100 REGISTRADO*" in respuesta and "💳 *CÓMO PAGAR*" in respuesta
-    assert "Escanee el QR de esta imagen" in respuesta
+    assert "Guarde este QR" in respuesta and "subir imagen" in respuesta
     assert out["outbound_image"] == {"image_base64": "QUJD", "mime_type": "image/png"}
 
 

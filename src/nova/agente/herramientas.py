@@ -1054,6 +1054,10 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
                 if getattr(extraido, "injection_detected", False):
                     t.inyeccion_en_foto = True
                     logger.warning("comprobante_inyeccion_detectada", message_id=t.message_id)
+                if extraido.amount_cents == 0 and not extraido.operation_number:
+                    # Caso real: reenvió nuestro QR («Bs 0.00») y quedó como pago por revisar.
+                    t.tipo_foto = "qr"
+                    return {"error": "Es el QR para cobrar, no un comprobante: todavía no pagó."}
                 datos = extracted_to_arm_datos(extraido)
             except Exception as exc:
                 logger.warning("comprobante_extractor_fallo", error=str(exc)[:200])

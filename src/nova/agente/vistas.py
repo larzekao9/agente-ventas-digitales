@@ -253,7 +253,13 @@ def formas_de_pago(metodos: Iterable[Any], *, con_qr: bool) -> str:
     filas.append("")
     pasos = ["Mándeme aquí la foto del comprobante"]
     if con_qr:
-        pasos = ["Escanee el QR de esta imagen", "Escriba el total exacto de su pedido", *pasos]
+        # Casi todos lo reciben en el mismo celular con el que pagan: no hay con qué escanearlo.
+        pasos = [
+            "Guarde este QR en su celular",
+            "En la app de su banco entre a *pagar con QR*, toque *subir imagen* y elíjalo",
+            "Escriba el total exacto de su pedido",
+            *pasos,
+        ]
     else:
         pasos = ["Pague el total exacto de su pedido", *pasos]
     filas.extend(f"{n}\ufe0f\u20e3 {paso}" for n, paso in enumerate(pasos, start=1))

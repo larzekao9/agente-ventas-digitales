@@ -75,7 +75,9 @@ _NO_PIDE_PAGAR = re.compile(
     r"(credito|debito)|vencid\w*|otr[oa] qr)\b"
 )
 _OFRECE_QR = re.compile(r"\b(paso|pase|envi\w+|mand\w+|pagar\w*)\b[^?]*\bqr\b|\bqr\b[^?]*\bpag\w+")
-_BLOQUE_QR = re.compile(r"\bqr de esta imagen\b|\bqr para pagar el pedido\b|\bcomo pagar\*")
+_BLOQUE_QR = re.compile(
+    r"\bqr de esta imagen\b|\bguarde este qr\b|\bqr para pagar el pedido\b|\bcomo pagar\*"
+)
 _PROMETE_QR = re.compile(
     r"\b(aqui (tiene|tienes|esta|le|te|va)|(le|te) (paso|envio|mando|dejo|comparto))\b"
     r"[^.?!\n]{0,40}\bqr\b"
@@ -99,7 +101,119 @@ def pie_del_qr(codigo: str, total: str) -> str:
 
 def lleva_qr(mensaje: str) -> bool:
     """Ese mensaje del agente iba con el QR (el bloque de cobro o el QR suelto)."""
-    return bool(re.search(r"qr de esta imagen|qr para pagar el pedido", plano(mensaje)))
+    return bool(
+        re.search(r"qr de esta imagen|guarde este qr|qr para pagar el pedido", plano(mensaje))
+    )
+
+
+_TRABA = (
+    r"no (me |se |lo |la )*(quiere|puedo|puede|deja|abre|abro|entra|sale|lee|carga|funciona|pega|"
+    r"reconoce|escanea|agarra|acepta)"
+)
+_COSA_QR = r"(qr|foto|imagen|galeria|codigo|escane\w*)"
+_NO_LOGRA_PAGAR = re.compile(
+    rf"\b{_COSA_QR}\b[^\n]{{0,60}}\b{_TRABA}\b|\b{_TRABA}\b[^\n]{{0,60}}\b({_COSA_QR}|pagar\w*)\b|"
+    r"no (tengo|uso|manejo|cuento con)\b[^\n]{0,20}\b(qr|app|aplicacion|banco|cuenta|banca)\b|"
+    r"\bno se (como )?(pagar|usar)\b|\bno (se|entiendo) [^\n]{0,20}\b(bancos?|qr)\b|"
+    r"\b(guarde|descargue|baje|tengo) [^\n]{0,15}\b(foto|imagen|qr)\b"
+    r"[^\n]{0,15}\bque (h?ago|sigue)\b"
+)
+_YA_PAGO = re.compile(
+    r"\b(ya (lo |la )?(pague|deposite|transferi)|comprobante|reembols\w*|cancel\w*)\b"
+)
+
+
+def no_logra_pagar(texto_cliente: str) -> bool:
+    """«En galería está la foto, no quiere entrar», «no tengo QR»: quiere pagar y no sabe cómo."""
+    p = plano(texto_cliente)
+    return bool(_NO_LOGRA_PAGAR.search(p)) and not _YA_PAGO.search(p)
+
+
+def no_tiene_qr(texto_cliente: str) -> bool:
+    return bool(
+        re.search(r"no (tengo|me llego|encuentro|veo)\b[^\n]{0,12}\bqr\b", plano(texto_cliente))
+    )
+
+
+_DICE_QUE_RECIBIO = re.compile(
+    r"\bgracias por (el|la|su|tu) (comprobante|foto|pago|captura)\b|"
+    r"\b(lo|la) (estoy|estamos) (registrando|revisando)\b|"
+    r"\bya (lo|la) (registr|recib|teng|tenem)\w+|"
+    r"^\W*(perfecto|listo|gracias|excelente)\b[^\n]{0,40}"
+    r"\buna persona (lo|la) (revis|va a revis)\w*|"
+    r"\b(recibi|recibimos|registramos|registre|tenemos) (ya )?"
+    r"(su|tu|el) (pago|comprobante)\b|\b(su|tu|el) (pago|comprobante) (ya )?(fue|esta|quedo) "
+    r"(registrad|recibid|en revision)\w*"
+)
+
+
+_ASIENTE = re.compile(
+    r"^\W*((ya|ahi|aqui|listo|lista|ok|okey|oki|dale|bueno|bien|gracias|muchas|perfecto|esta|hecho|si|a|"
+    r"usted|va|vale|entendido)\W*){1,4}$"
+)
+
+
+def solo_asiente(texto_cliente: str, ultimo_mensaje: str) -> bool:
+    """«Listo», «ok gracias» cuando se le pidió el comprobante: ni pagó ni mandó nada todavía."""
+    pidio = "comprobante" in plano(ultimo_mensaje) or _AYUDA in plano(ultimo_mensaje)
+    return pidio and bool(_ASIENTE.search(plano(texto_cliente)))
+
+
+def espera_el_comprobante(trato: str) -> str:
+    if trato == "usted":
+        return (
+            "¡Gracias! 😊 Cuando haya pagado, mándeme aquí la captura de *pago realizado* y una "
+            "persona lo revisa para enviarle sus enlaces."
+        )
+    return (
+        "¡Gracias! 😊 Cuando hayas pagado, mándame aquí la captura de *pago realizado* y una "
+        "persona lo revisa para enviarte tus enlaces."
+    )
+
+
+def dice_que_recibio_el_pago(texto: str) -> bool:
+    return bool(_DICE_QUE_RECIBIO.search(_PREGUNTA.sub("", plano(texto))))
+
+
+_AYUDA = "la foto del qr no se abre tocandola"
+_EXPLICA_MAL_EL_QR = re.compile(
+    r"\b(toc|puls|presion)\w* [^.?!\n]{0,20}\b(foto|imagen|qr)\b[^.?!\n]{0,40}\b(pag|abr)\w+|"
+    r"\botro navegador\b|\bapunt\w+ [^.?!\n]{0,15}\bcamara\b"
+)
+
+
+def explica_mal_el_qr(texto: str) -> bool:
+    """«Toque la foto para pagar», «pruebe otro navegador»: así no se paga un QR."""
+    p = plano(texto)
+    return _AYUDA not in p and bool(_EXPLICA_MAL_EL_QR.search(p))
+
+
+def ayuda_para_pagar(trato: str, total: str) -> str:
+    if trato == "usted":
+        return (
+            "La foto del QR no se abre tocándola, se sube en la app de su banco:\n\n"
+            "1️⃣ Abra la app de su banco\n"
+            "2️⃣ Entre a *pagar con QR*\n"
+            "3️⃣ Toque *subir imagen* o *galería* y elija la foto del QR\n"
+            f"4️⃣ Ponga *{total}* y confirme\n"
+            "5️⃣ Mándeme la captura de *pago realizado*\n\n"
+            "¿No tiene la app? Reenvíele el QR a un familiar para que lo pague con la suya. "
+            "Su pedido queda guardado, puede pagarlo más tarde."
+        )
+    return (
+        "La foto del QR no se abre tocándola, se sube en la app de tu banco:\n\n"
+        "1️⃣ Abre la app de tu banco\n"
+        "2️⃣ Entra a *pagar con QR*\n"
+        "3️⃣ Toca *subir imagen* o *galería* y elige la foto del QR\n"
+        f"4️⃣ Pon *{total}* y confirma\n"
+        "5️⃣ Mándame la captura de *pago realizado*\n\n"
+        "¿No tienes la app? Reenvíale el QR a un familiar para que lo pague con la suya. "
+        "Tu pedido queda guardado, puedes pagarlo más tarde."
+    )
+
+
+def ya_explico_como_pagar(charla: list[dict[str, str]]) -> bool:
+    return any(m["role"] == "assistant" and _AYUDA in plano(m["content"]) for m in charla[-10:])
 
 
 def cierre_con_qr(trato: str) -> str:
