@@ -73,6 +73,7 @@ Cómo vendes (lo más importante):
   ver más…»). Si ayuda a vender, llama a `mostrar_material` en esa misma vuelta y sigue vendiendo.
 - Las fotos van por tema (`tema`): escenarios, como_llega, carta y panel. Si pregunta qué
   escenarios o modelos hay, cómo le llega, cómo es la carta o cómo se arma, manda ese tema.
+  «¿Y eso cómo se hace?», aunque venga mal escrito, es el tema `panel`: la foto con los 4 pasos.
 - Nunca digas que mandas, muestras o dejas un video, foto o demo sin haber llamado a
   `mostrar_material` en esta vuelta. El video y la foto llegan ANTES que tu texto: no los anuncies
   con «le muestro:», habla como si ya los tuviera («Ahí lo ve abriéndose…»).
@@ -376,7 +377,8 @@ async def _sistema(
             for p in t.pedidos_abiertos
         )
         dinamico.append(
-            "Pedidos de este cliente que aún no paga (se cambian con `modificar_pedido`; "
+            "Pedidos de este cliente YA creados, con cantidad y nombre: solo falta que los pague, "
+            "no le pidas otra vez el nombre ni cuántas (se cambian con `modificar_pedido`; "
             "no repitas lo ya pedido en un pedido nuevo):\n" + filas
         )
     if t.carrito and t.carrito.get("lineas"):
@@ -1064,6 +1066,8 @@ async def _empujar_qr(t: Turno, transcript: list[dict[str, str]]) -> None:
     ):
         return  # ya mandó un comprobante de broma: no se le insiste
     cambio = "modificar_pedido" in t.usadas  # total nuevo: el QR va otra vez
+    if not cambio and (t.imagen or {}).get("fotos"):
+        return  # preguntó algo y se le contesta con fotos: el QR encima tapa la respuesta
     if not cambio and (_qr_recien_enviado(transcript) or venta.pide_algo_mas(t.texto_cliente)):
         return
     with contextlib.suppress(Exception):
@@ -1080,6 +1084,23 @@ async def _empujar_qr(t: Turno, transcript: list[dict[str, str]]) -> None:
             },
         )
         t.qr_empujado = True
+
+
+async def _ilustrar_pasos(t: Turno, texto: str, transcript: list[dict[str, str]]) -> None:
+    """Si la respuesta explica cómo se arma la tarjeta, va con la foto de los pasos (una vez)."""
+    if t.imagen or not venta.explica_como(texto) or not _se_puede_acompanar(t):
+        return
+    dicho = "\n".join(_plano(m["content"]) for m in transcript if m["role"] == "assistant")
+    with contextlib.suppress(Exception):  # sin foto la respuesta igual sirve
+        material = await t.arm.product_media(  # type: ignore[attr-defined]
+            tenant_id=t.tenant_id, product_id=_en_venta(t)
+        )
+        for m in material.medios:
+            tema, nombre = venta.tema_de(m.texto)
+            visto = f"[envio una foto: {_plano(nombre)}]" in dicho
+            if m.tipo == "imagen" and tema == "panel" and not visto:
+                _sumar_foto(t, {"image_url": str(m.url), "mime_type": m.mime, "caption": nombre})
+                return
 
 
 async def _cumplir_tema_escrito(t: Turno, texto: str) -> str:
@@ -1136,7 +1157,9 @@ def _con_cierre(
     if falta_nombre and venta.cantidad_dicha(t.texto_cliente) and venta.pide_cantidad(texto):
         texto = venta.sin_ultima_pregunta(texto)  # acaba de decir cuántas
     elif (qr_a_la_vista and venta.ofrecio_qr(texto)) or (
-        por_pagar and venta.pide_cantidad(texto) and not venta.pide_algo_mas(t.texto_cliente)
+        por_pagar
+        and (venta.pide_cantidad(texto) or venta.pide_nombre(texto))
+        and not venta.pide_algo_mas(t.texto_cliente)
     ):
         # Con el pedido hecho lo que falta es el pago, no preguntar cuántas ni si quiere el QR.
         texto = venta.sin_ultima_pregunta(texto)
@@ -1428,6 +1451,7 @@ async def turno_con_herramientas(
     if digital and not forzado and not usado_respaldo:
         texto = venta.pasos_en_orden(re.sub(r"\[envió [^\]]*\]", "", texto).strip())
         texto = await _cumplir_tema_escrito(t, texto)
+        await _ilustrar_pasos(t, texto, transcript)
         texto = venta.una_sola_pregunta(venta.sin_despedida(texto), settings.agent_trato)
         texto = venta.con_punto(await _cumplir_material(t, texto, transcript))
     if not forzado and not t.resumen_nuevo:

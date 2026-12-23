@@ -150,14 +150,16 @@ MAX_FOTOS_TEMA = 5
 _PIDE_TEMA = {
     "escenarios": re.compile(
         r"\b(escenari\w*|escenas?|modelos?|disenos?|opciones|variedad\w*|estilos?|"
-        r"(cual(es)?|que|cuantas) (tarjetas? )?(hay|tiene[ns]?|son|ofrece[ns]?))\b"
+        r"(cual(es)?|que|cuantas) (tarjetas? )?(hay|tiene[ns]?|son(?! los pasos)|ofrece[ns]?))\b"
     ),
     "carta": re.compile(
         r"\b(carta|dedicatoria|(que|como|donde|puedo|se puede) [^?\n]{0,20}escrib\w*)\b"
     ),
     "panel": re.compile(
         r"\b(panel\w*|disenar\w*|personali[zs]\w*|(mis|sus|las|nuestras) fotos|"
-        r"como (se |la |lo |las )?(hag\w*|hace\w*|arm\w*|edit\w*|cre[ao]\w*)|"
+        # Con faltas y dedazos también: «y eso como sw ase», «como c hace».
+        r"como (\w{1,3} )?(hag\w*|hace\w*|ase[nr]?|ace[nr]?|ago|arm\w*|edit\w*|cre[ao]\w*)|"
+        r"pasos|que (tengo|hay|debo) (que )?hacer|expli[qc]\w*|no (le )?(entiendo|entendi)|"
         r"(facil|dificil|complicad[oa]) (de )?(hacer|armar|usar|editar)\w*)\b"
     ),
     "como_llega": re.compile(
@@ -197,6 +199,17 @@ def pide_tema(texto_cliente: str) -> str:
     if _NO_ES_TEMA.search(p):
         return ""
     return next((tema for tema, patron in _PIDE_TEMA.items() if patron.search(p)), "")
+
+
+_EXPLICA_COMO = re.compile(
+    r"\b(arma|armas|armarla|elige|eliges|sube|subes|pone|pones|escribe|escribes|personaliza\w*)\b"
+    r"[^?\n]{0,40}\b(tarjetas?|escenario|fotos|carta)\b"
+)
+
+
+def explica_como(texto: str) -> bool:
+    """La respuesta cuenta cómo se arma la tarjeta: la foto con los pasos lo dice mejor."""
+    return bool(_EXPLICA_COMO.search(_PREGUNTA.sub("", plano(texto))))
 
 
 def _cual(p: str) -> str:
