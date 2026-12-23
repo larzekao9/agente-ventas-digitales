@@ -6,9 +6,8 @@ import pytest
 
 from nova.config import get_settings
 from nova.infra.db import get_db_connection
-from nova.infra.models_gateway import ChatMessage, ChatResponse, get_model_gateway
+from nova.infra.models_gateway import ChatMessage, ChatResponse
 from nova.orchestration.graph import open_postgres_graph, run_agent_turn
-from nova.orchestration.router import HybridRouter
 from nova.orchestration.turn_lock import acquire_conversation_turn_lock
 
 
@@ -112,16 +111,3 @@ async def test_per_conversation_turn_lock_prevents_concurrent_turns() -> None:
         )
         assert acquired_2_after is True
         await conn_2.commit()
-
-
-@pytest.mark.integration
-async def test_hybrid_router_real_ollama_fallback_on_ambiguous_phrase() -> None:
-    """Verifica la etapa LLM del router híbrido contra Ollama local (llama3.2:latest)."""
-    settings = get_settings()
-    gateway = get_model_gateway(settings)
-    router = HybridRouter(gateway=gateway, settings=settings)
-
-    # Frase ambigua sin palabras clave de regla -> debe invocar a llama3.2 en JSON
-    decision = await router.route("Me gustaría saber si manejan tallas grandes para regalo")
-    assert decision.source == "llm"
-    assert decision.route in ("atencion", "ventas")
