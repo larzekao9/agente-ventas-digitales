@@ -102,9 +102,9 @@ async def test_si_pero_quiere_otra_lo_atiende_el_modelo() -> None:
 
 
 async def test_con_el_comprobante_en_revision_no_se_cobra_otra_vez() -> None:
-    claude = Claude(texto("Su comprobante está en revisión."))
-    await turno(claude, ArmPorPagar(pago="por_validar"), "Sí", transcript=charla(OFERTA))
-    assert claude.vueltas == 1
+    out = await turno(Claude(), ArmPorPagar(pago="por_validar"), "Sí", transcript=charla(OFERTA))
+    assert out["outbound_image"] is None
+    assert "está en revisión" in out["reply_text"]
 
 
 @pytest.mark.parametrize(

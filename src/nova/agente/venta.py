@@ -27,7 +27,7 @@ _OFRECE = re.compile(
 # «Si desea ver más fotos, dígame»: es la misma oferta sin signos de pregunta.
 _OFRECE_SIN_PREGUNTA = re.compile(
     rf"\b(si|cuando) (desea|deseas|quiere|quieres|gusta|gustas|le interesa|te interesa)\b.*"
-    rf"\b(ver|verl[ao]s?|{_MATERIAL})\b"
+    rf"\b(ver|verl[ao]s?|muestro|mostrar\w*|{_MATERIAL})\b"
 )
 _NO_ES_MATERIAL = re.compile(r"\b(comprobante|qr|pago|pagar|pin|transferencia)\b")
 _PIDE = re.compile(
@@ -126,7 +126,22 @@ _YA_PAGO = re.compile(
 def no_logra_pagar(texto_cliente: str) -> bool:
     """«En galería está la foto, no quiere entrar», «no tengo QR»: quiere pagar y no sabe cómo."""
     p = plano(texto_cliente)
-    return bool(_NO_LOGRA_PAGAR.search(p)) and not _YA_PAGO.search(p)
+    de_la_tarjeta = re.search(r"\b(mis|nuestras) fotos\b", p)
+    return bool(_NO_LOGRA_PAGAR.search(p)) and not _YA_PAGO.search(p) and not de_la_tarjeta
+
+
+def no_entiende(texto_cliente: str) -> bool:
+    return bool(
+        re.search(
+            r"\bno (le |lo )?(entiendo|entendi)\b|\bque (tengo|hay|debo) que hacer\b|"
+            r"\by ahora que\b|\bahora que (hago|ago)\b",
+            plano(texto_cliente),
+        )
+    )
+
+
+def pregunta_como_pagar(texto_cliente: str) -> bool:
+    return bool(re.search(r"\bcomo\b[^\n]{0,20}\bpag\w*|\bcomo uso el qr\b", plano(texto_cliente)))
 
 
 def no_tiene_qr(texto_cliente: str) -> bool:
@@ -155,7 +170,7 @@ _ASIENTE = re.compile(
 
 def solo_asiente(texto_cliente: str, ultimo_mensaje: str) -> bool:
     """«Listo», «ok gracias» cuando se le pidió el comprobante: ni pagó ni mandó nada todavía."""
-    pidio = "comprobante" in plano(ultimo_mensaje) or _AYUDA in plano(ultimo_mensaje)
+    pidio = bool(re.search(r"\bcomprobante\b|\bpag(ar|ue|o)\w*\b", plano(ultimo_mensaje)))
     return pidio and bool(_ASIENTE.search(plano(texto_cliente)))
 
 
@@ -218,8 +233,8 @@ def ya_explico_como_pagar(charla: list[dict[str, str]]) -> bool:
 
 def cierre_con_qr(trato: str) -> str:
     if trato == "usted":
-        return "Con el QR ya puede pagar 👆 ¿Me manda la foto del comprobante?"
-    return "Con el QR ya puedes pagar 👆 ¿Me mandas la foto del comprobante?"
+        return "Cuando pague con el QR, ¿me manda la foto del comprobante?"
+    return "Cuando pagues con el QR, ¿me mandas la foto del comprobante?"
 
 
 def pide_pagar(texto_cliente: str) -> bool:
@@ -270,7 +285,7 @@ _PIDE_TEMA = {
         r"\b(carta|dedicatoria|(que|como|donde|puedo|se puede) [^?\n]{0,20}escrib\w*)\b"
     ),
     "panel": re.compile(
-        r"\b(panel\w*|disenar\w*|personali[zs]\w*|(mis|sus|las|nuestras) fotos|"
+        r"\b(panel\w*|disenar\w*|personali[zs]\w*|(mis|sus|las|nuestras) (fotos|gotos)|"
         # Con faltas y dedazos también: «y eso como sw ase», «como c hace».
         r"como (\w{1,3} )?(hag\w*|hace\w*|ase[nr]?|ace[nr]?|ago|arm\w*|edit\w*|cre[ao]\w*)|"
         r"pasos|que (tengo|hay|debo) (que )?hacer|expli[qc]\w*|no (le )?(entiendo|entendi)|"
@@ -285,6 +300,155 @@ _NO_ES_TEMA = re.compile(
     r"\b(comprobante|qr|pag\w*|pin|transferencia|compr\w*|pedid\w*|pedir\w*|precio|cuesta\w*|"
     r"tarda\w*|demora\w*)\b"
 )
+
+
+_PIDE_INFO = re.compile(
+    r"\b(informacion|info|detalles|caracteristicas?|catalogo|de que (se )?trata|"
+    r"(que|k) (es|son|trae|incluye|lleva|contiene)|como (es|son|funciona\w*))\b"
+)
+
+
+def temas_que_pide(texto_cliente: str) -> list[str]:
+    """Qué fotos contestan lo que preguntó del producto; vacía si no preguntó por él.
+
+    «¿Cómo funciona?» o «más información» se contestan con las dos que lo explican: cómo le llega a
+    quien la recibe y los pasos para armarla.
+    """
+    p = plano(texto_cliente)
+    if _NO_ES_TEMA.search(p):
+        return []
+    tema = pide_tema(texto_cliente)
+    if tema in ("", "como_llega") and _PIDE_INFO.search(p):
+        return ["como_llega", "panel"]
+    return [tema] if tema else []
+
+
+def habla_del_pago(texto_cliente: str) -> bool:
+    return bool(_NO_ES_TEMA.search(plano(texto_cliente)))
+
+
+def solo_pide_info(texto_cliente: str) -> bool:
+    """«Quiero más información»: de entrada, el video y el precio ya lo contestan."""
+    return not pide_tema(texto_cliente) and bool(_PIDE_INFO.search(plano(texto_cliente)))
+
+
+def dice_que_no(texto_cliente: str) -> bool:
+    return bool(
+        re.search(
+            r"\bno,? gracias\b|\bno (lo |la |las )?(quiero|deseo)\b|\bno me interesa\b|"
+            r"^\W*(no|nada|ningun[oa])\b\W*$",
+            plano(texto_cliente),
+        )
+    )
+
+
+def pregunta_si_es_persona(texto_cliente: str) -> bool:
+    p = plano(texto_cliente)
+    return len(p) <= 60 and bool(
+        re.search(
+            r"\b(eres|es|sos|hablo con|habla) (usted )?(una? |la )?"
+            r"(persona|humano|robot|bot|maquina|ia)\b",
+            p,
+        )
+    )
+
+
+def rechaza_comprar(texto_cliente: str) -> bool:
+    """«No quiero ninguna, son muy caras»: no es un «no» suelto, que puede contestar otra cosa."""
+    p = plano(texto_cliente)
+    return (
+        len(p) <= 70
+        and bool(
+            re.search(
+                r"\bno,? gracias\b|\bno (lo |la |las )?(quiero|deseo)\b|\bno me interesa\b|"
+                r"^\W*ningun[oa]\W*$",
+                p,
+            )
+        )
+        and not re.search(r"\d|\b(pero|pagar|persona|sino)\b|\bquiero\b.*\bquiero\b", p)
+    )
+
+
+def sin_otras_opciones(texto: str) -> str:
+    """A quien dice que no se le despide: hay un solo producto, no «opciones más económicas»."""
+    quedan = [
+        o for o in _oraciones(texto) if not re.search(r"\b(mostrar\w*|opcion\w*)\b", plano(o))
+    ]
+    return " ".join(quedan).strip() or texto
+
+
+def pregunta_por_su_pago(texto_cliente: str) -> bool:
+    """«Ya está», «ya le transferí», «¿dónde están mis tarjetas?»: espera noticias de su pago."""
+    p = plano(texto_cliente)
+    return bool(_ASIENTE.search(p)) or bool(
+        re.search(
+            r"\bya (le |lo |la |te )?(pague|transferi|deposite|mande|envie)\b|"
+            r"\b(donde|cuando|a que hora)\b[^\n]{0,30}"
+            r"\b(tarjetas?|enlaces?|links?|lleg\w*|mand\w*)\b",
+            p,
+        )
+    )
+
+
+def se_siente_estafado(texto_cliente: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(estafa\w*|denunci\w*|roba\w*|robo|ladron\w*|engan\w*|"
+            r"se(a|an) serio\w*|mentiros\w*)\b",
+            plano(texto_cliente),
+        )
+    )
+
+
+def quiere_comprar(texto_cliente: str) -> bool:
+    return bool(
+        re.search(r"\b(quiero|quisiera|compr\w*|pedir|pedido|llevo)\b", plano(texto_cliente))
+    )
+
+
+def quiere_otra(texto_cliente: str) -> bool:
+    return bool(
+        re.search(r"\b(otr[oa]s?|agreg\w*|quiero \d+|mas tarjetas)\b", plano(texto_cliente))
+    )
+
+
+def _oraciones(texto: str) -> list[str]:
+    return [o for o in re.split(r"(?<=[.!?…])\s+|\n+", texto) if o.strip()]
+
+
+def _huella(oracion: str) -> str:
+    return re.sub(r"\W+", " ", plano(oracion)).strip()
+
+
+def sin_lo_ya_dicho(texto: str, charla: list[dict[str, str]]) -> str:
+    """Quita las frases que ya dijo hace poco, palabra por palabra (caso real: la misma 6 veces).
+
+    Las preguntas y las líneas con cifras se dejan: el precio o el total sí se pueden repetir.
+    """
+    previas = [m["content"] for m in charla if m.get("role") == "assistant"][-5:]
+    dichas = {_huella(o) for p in previas for o in _oraciones(p)}
+    for o in _oraciones(texto):
+        h = _huella(o)
+        if len(h) >= 25 and h in dichas and "?" not in o and not re.search(r"\d", o):
+            texto = texto.replace(o, "", 1)
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+\n", "\n", texto)).strip()
+
+
+def sin_frase_a_medias(texto: str) -> str:
+    """Al quitar una oferta puede quedar «Ahora,» colgando al final."""
+    return re.sub(r"\s*(\n|(?<=[.!?…]) )[^\n.!?…]{1,25},\s*$", "", texto).strip() or texto
+
+
+def es_calco(texto: str, charla: list[dict[str, str]]) -> bool:
+    """Copió un mensaje suyo de hace poco: quitando lo ya dicho no queda nada nuevo."""
+    limpio = sin_lo_ya_dicho(texto, charla)
+    if limpio == texto.strip():
+        return False
+    pregunta = _huella(pregunta_final(texto))
+    previas = [_huella(m["content"]) for m in charla if m.get("role") == "assistant"][-3:]
+    if pregunta and not any(pregunta in p for p in previas):
+        return False
+    return len(_huella(sin_ultima_pregunta(limpio))) < 15
 
 
 def sin_tema_suelto(texto: str) -> tuple[str, str]:

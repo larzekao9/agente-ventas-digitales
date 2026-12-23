@@ -186,7 +186,7 @@ async def test_ia_caida_avisa_una_vez_guarda_todo_y_contesta_al_volver(ana: Clie
     assert await ia.ping()
     assert (await ana.turno(ia, kapso))["status"] == "processed"
     assert await ana.pendientes() == 0
-    assert "¿Me manda la foto del comprobante?" in kapso.enviados[-1]
+    assert "¿Le paso el QR para pagarlo ahora?" in kapso.enviados[-1]
 
 
 async def test_con_la_ia_caida_igual_se_cobra(ana: Cliente) -> None:

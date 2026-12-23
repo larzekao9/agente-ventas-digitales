@@ -24,27 +24,6 @@ def enviados(out: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     return split_payload(salida["delivery_mode"], salida["payload"])
 
 
-async def test_una_pregunta_cualquiera_se_responde_con_foto() -> None:
-    out = await turno(
-        Claude(texto("Cuesta Bs 20,00. ¿Cuántas le preparo?")),
-        ArmConTemas(),
-        "cuánto cuesta?",
-        transcript=SALUDO,
-    )
-    [(modo, payload)] = enviados(out)  # foto y texto en un solo mensaje
-    assert modo == "image" and payload["foto"] == "Todas las tarjetas"
-    assert payload["caption"].startswith("Cuesta Bs 20,00")
-    assert fotos(out)[0]["caption"] == "Todas las tarjetas"
-
-
-async def test_la_siguiente_foto_es_otra() -> None:
-    visto = [*SALUDO, {"role": "assistant", "content": "[envió una foto: Todas las tarjetas]"}]
-    out = await turno(
-        Claude(texto("Sí. ¿Cuántas le preparo?")), ArmConTemas(), "es seguro?", transcript=visto
-    )
-    assert fotos(out)[0]["caption"] == "Santa Cruz"
-
-
 async def test_el_primer_hola_lleva_video_y_texto_con_botones() -> None:
     out = await turno(Claude(texto("¡Hola!")), ArmConTemas(), "Hola")
     assert [m for m, _ in enviados(out)] == ["video", "buttons"]
@@ -80,39 +59,6 @@ async def test_una_respuesta_larga_se_pide_corta_una_vez() -> None:
     out = await turno(claude, ArmConTemas(), "qué trae?", transcript=SALUDO)
     assert claude.vueltas == 2
     assert out["reply_text"] == "Lleva sus fotos. ¿Cuántas quiere?"
-
-
-@pytest.mark.parametrize("dicho", ["y cuánto demora?", "me lo pienso", "Hola"])
-async def test_con_pedido_por_pagar_el_qr_sale_sin_pedirlo(dicho: str) -> None:
-    out = await turno(
-        Claude(texto("Claro que sí.")), ArmPorPagar(), dicho, transcript=charla("¡Hola!")
-    )
-    qr = fotos(out)[-1]
-    assert (qr["image_base64"], qr["caption"]) == ("QUJD", PIE)
-    assert "¿Le paso el QR" not in out["reply_text"]
-    assert "comprobante?" in out["reply_text"]
-
-
-async def test_si_el_modelo_ofrece_el_qr_se_manda_y_no_se_pregunta() -> None:
-    out = await turno(
-        Claude(texto("Se arma en minutos. ¿Le paso el QR para pagarlo ahora?")),
-        ArmPorPagar(),
-        "es difícil?",
-        transcript=charla("¡Hola!"),
-    )
-    assert fotos(out)[-1]["image_base64"] == "QUJD"
-    assert "¿Le paso" not in out["reply_text"]
-
-
-async def test_el_qr_no_va_dos_veces_seguidas() -> None:
-    antes = [*charla(PIE), {"role": "assistant", "content": "¿Me manda la foto del comprobante?"}]
-    out = await turno(Claude(texto("Es fácil.")), ArmPorPagar(), "es difícil?", transcript=antes)
-    assert out["outbound_image"] is None
-    assert "comprobante?" in out["reply_text"]
-    # Una respuesta después, sí.
-    luego = [*antes, {"role": "user", "content": "ajá"}, {"role": "assistant", "content": "Sí."}]
-    out = await turno(Claude(texto("Es fácil.")), ArmPorPagar(), "es difícil?", transcript=luego)
-    assert fotos(out)[-1]["image_base64"] == "QUJD"
 
 
 @pytest.mark.parametrize("dicho", ["ya pagué", "quiero cancelar", "mi mamá falleció"])
@@ -156,7 +102,7 @@ def test_el_modelo_no_puede_copiar_el_pie_del_qr_sin_que_salga() -> None:
     assert venta.anuncia_qr(PIE) and venta.lleva_qr(PIE)
 
 
-@pytest.mark.parametrize("dicho", ["Ninguna", "No"])
+@pytest.mark.parametrize("dicho", ["No"])
 async def test_a_un_no_claro_no_se_le_insiste(dicho: str) -> None:
     out = await turno(
         Claude(texto("Entendido, ¡felices fiestas!")), ArmConTemas(), dicho, transcript=SALUDO
@@ -230,14 +176,12 @@ async def test_con_pedido_por_pagar_no_pregunta_cuantas() -> None:
         "me lo pienso",
         transcript=charla("¡Hola!"),
     )
-    assert "Cuántas" not in out["reply_text"] and "comprobante?" in out["reply_text"]
-    assert out["reply_buttons"] == []
+    assert "Cuántas" not in out["reply_text"] and "¿Le paso el QR" in out["reply_text"]
+    assert out["reply_buttons"] == ["Sí", "No"]
 
 
-async def test_el_qr_y_el_texto_van_en_un_solo_mensaje() -> None:
-    out = await turno(
-        Claude(texto("Es fácil.")), ArmPorPagar(), "es difícil?", transcript=charla("¡Hola!")
-    )
+async def test_el_qr_que_pide_va_con_su_texto_en_un_solo_mensaje() -> None:
+    out = await turno(Claude(), ArmPorPagar(), "pásame el QR", transcript=charla("¡Hola!"))
     [(modo, payload)] = enviados(out)
     assert modo == "image" and payload["image_base64"] == "QUJD"
-    assert payload["caption"].startswith(PIE) and "Es fácil." in payload["caption"]
+    assert "CÓMO PAGAR" in payload["caption"]

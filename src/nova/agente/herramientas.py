@@ -360,6 +360,7 @@ class Turno:
     nota_memoria: dict[str, str] = field(default_factory=dict)
     charla_cliente: str = ""  # todo lo que el cliente ha escrito, con el mensaje de ahora
     pedidos_abiertos: list[dict[str, Any]] = field(default_factory=list)  # sin pagar, modificables
+    en_revision: list[str] = field(default_factory=list)  # con comprobante, sin revisar todavía
     vistas: list[str] = field(default_factory=list)  # bloques que dibuja el código
     vista_fija: bool = False  # el bloque es la respuesta: del modelo queda solo la entrada
     enlace_tienda: str | None = None
@@ -466,6 +467,15 @@ def pedidos_abiertos(pedidos: list[Any]) -> list[dict[str, Any]]:
             }
         )
     return out[-5:]
+
+
+def codigos_en_revision(pedidos: list[Any]) -> list[str]:
+    """Pedidos cuyo comprobante ya llegó y una persona todavía no revisó."""
+    return [
+        str(p.codigo)
+        for p in pedidos
+        if _valor(p.pagoEstado) == "por_validar" and _valor(p.pedidoEstado) != "cancelado"
+    ]
 
 
 def _producto(p: Any, *, detalle: bool) -> dict[str, Any]:
