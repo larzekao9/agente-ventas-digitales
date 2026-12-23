@@ -82,6 +82,19 @@ async def test_etapas_segun_donde_se_quedo() -> None:
     assert (debe.nivel, debe.etapa, debe.codigo) == ("caliente", "por_pagar", "P-0002")
 
 
+ANUNCIO = "Hola, quiero comprar la Tarjeta de Navidad 3D"
+
+
+async def test_la_frase_del_anuncio_no_es_interes_del_cliente() -> None:
+    ia = Lector("caliente")
+    solo = await clasificar(ia, transcript=dijo(ANUNCIO), pedidos=[], anuncio={ANUNCIO})
+    assert (solo.nivel, solo.etapa, ia.veces) == ("tibio", "interesado", 0)
+    # Si además dijo algo suyo, eso sí cuenta.
+    suyo = dijo(ANUNCIO, "¿Cuántas?", "Quiero 2")
+    lead = await clasificar(ia, transcript=suyo, pedidos=[], anuncio={ANUNCIO})
+    assert (lead.nivel, lead.etapa) == ("caliente", "a_medias")
+
+
 async def test_una_clasificacion_rara_no_manda_nada() -> None:
     with pytest.raises(ValueError):
         await clasificar(Lector("quizas"), transcript=dijo("hola"), pedidos=[])
@@ -208,6 +221,29 @@ async def test_se_le_escribe_una_vez_con_foto_y_opciones_y_nunca_mas(eva: Client
     await callada(eva, 3)
     assert await vuelta(eva, ia, kapso) == {"ya_tuvo": 1}
     assert len(kapso.enviados) == 1
+
+
+@pytest.mark.integration
+async def test_reconoce_la_frase_del_anuncio(eva: Cliente) -> None:
+    async def frases() -> set[str]:
+        async with get_db_connection(AJUSTES, register_pgvector=False) as conn:
+            return await seguimiento.frases_de_anuncio(
+                conn, tenant_id=eva.tenant, conversation_id=eva.conv
+            )
+
+    assert await frases() == set()  # una sola persona: pudo escribirlo ella
+    conv, chat = eva.conv, eva.chat
+    for n in range(2):
+        eva.chat, eva.telefono = f"{chat}-{n}", f"5916000000{n}"
+        await eva.escribe("Quiero más información")
+    eva.conv, eva.chat = conv, chat
+    assert await frases() == {"Quiero más información"}
+    await eva.sql("DELETE FROM inbox_messages WHERE tenant_id = %s AND conversation_id <> %s", conv)
+    await eva.sql(
+        'UPDATE inbox_messages SET raw_payload = \'{"message": {"referral": {}}}\' '
+        "WHERE tenant_id = %s"
+    )
+    assert await frases() == {"Quiero más información"}  # trae la marca del anuncio
 
 
 @pytest.mark.integration
