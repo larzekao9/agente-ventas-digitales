@@ -344,6 +344,84 @@ def pide_nombre(texto: str) -> bool:
     return bool(_NOMBRE.search(pregunta_final(texto)))
 
 
+_NUMEROS = {
+    "un": 1, "una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6,
+    "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+}  # fmt: skip
+_NUMERO = rf"(\d{{1,2}}|{'|'.join(_NUMEROS)})"
+_COSA = r"( (tarjetas?|unidad(es)?|nomas|no mas|por favor|porfa(vor)?))*"
+_SOLO_CANTIDAD = re.compile(
+    r"^\W*((si|solo|solamente|quiero|quisiera|deme|dame|serian?|con|mejor),? )*"
+    rf"{_NUMERO}{_COSA}\W*$"
+)
+_QUIERO_CANTIDAD = re.compile(
+    rf"\b(quiero|quisiera|deme|dame|necesito|llevo) (solo )?{_NUMERO}\b"
+    r"(?= tarjetas?\b| para\b|\W*$|\s*[,.\n])"
+)
+_PIDIO_NOMBRE = re.compile(r"\ba nombre de quien\b|\bcual es (su|tu) nombre\b|\bcomo se llama\b")
+_NO_ES_NOMBRE = re.compile(
+    r"\b(si|no|ok|okey|dale|ya|bueno|listo|claro|hola|gracias|chau|quiero|quisiera|deme|dame|puedo|"
+    r"puede|pueden|que|como|cuando|cuant[oa]s?|donde|cual|quien|porque|precio|caro|cuesta|esta|es|"
+    r"son|tarjetas?|video|fotos?|qr|pago|pagar|espere|espera|despues|luego|mi|mis|su|sus|tu|para|"
+    r"todavia|informacion|info|demo|buen[oa]s|dias|tardes|noches|una?|mejor|otr[oa]|ver|tiene[ns]?)\b"
+)
+_DICE_QUE_ARMA = re.compile(
+    r"\b(armando|preparando|registrando|creando|generando)\b[^.?!\n]{0,25}\b(pedido|tarjetas?)\b|"
+    r"\b(armo|preparo|registro|creo|genero)\b (ya |ahora )?(el|su|tu) pedido\b|"
+    r"\bya (arme|registre|cree|prepare)\b[^.?!\n]{0,20}\bpedido\b|"
+    r"\bpedido\b[^.?!\n]{0,20}\b(quedo|esta|queda) (armado|registrado|creado|listo|hecho)\b"
+)
+_PEDIDO_HECHO = re.compile(r"\bpedido p-\d+ registrado\b")
+
+
+def cantidad_dicha(texto_cliente: str) -> int:
+    """«4», «Quiero 2», «cuatro por favor». Cero si no dice claramente cuántas."""
+    p = plano(texto_cliente).strip()
+    m = _SOLO_CANTIDAD.search(p) or _QUIERO_CANTIDAD.search(p)
+    if not m:
+        return 0
+    crudo = next(g for g in m.groups() if g and (g.isdigit() or g in _NUMEROS))
+    n = int(crudo) if crudo.isdigit() else _NUMEROS[crudo]
+    return n if 0 < n <= 50 else 0
+
+
+def parece_nombre(texto_cliente: str) -> bool:
+    """La respuesta a «¿A nombre de quién?» es solo un nombre: de 1 a 5 palabras, sin nada más."""
+    limpio = texto_cliente.strip(" .,;:!¡\n")
+    return bool(re.fullmatch(r"[^\W\d_]{2,}([ .'-]+[^\W\d_]+){0,4}", limpio)) and not (
+        _NO_ES_NOMBRE.search(plano(limpio))
+    )
+
+
+def datos_del_pedido(charla: list[dict[str, str]]) -> tuple[int, str]:
+    """Cuántas quiere y a nombre de quién, si ya lo dijo desde su último pedido."""
+    cantidad, nombre, pregunto_nombre = 0, "", False
+    for m in charla:
+        dicho = str(m.get("content") or "")
+        if m.get("role") == "assistant":
+            if _PEDIDO_HECHO.search(plano(dicho).replace("*", "")):
+                cantidad = 0  # lo que pidió antes ya está en ese pedido
+            pregunto_nombre = bool(_PIDIO_NOMBRE.search(plano(pregunta_final(dicho))))
+            continue
+        cantidad = cantidad_dicha(dicho) or cantidad
+        if pregunto_nombre and parece_nombre(dicho):
+            nombre = dicho.strip(" .,;:!¡\n")
+            pregunto_nombre = False
+    return cantidad, nombre
+
+
+def dice_que_arma(texto: str) -> bool:
+    """«Armando su pedido…» sin signos de pregunta: afirma algo que tiene que haber pasado."""
+    return bool(_DICE_QUE_ARMA.search(_PREGUNTA.sub("", plano(texto))))
+
+
+def sin_decir_que_arma(texto: str) -> str:
+    """Quita las frases que dan por armado un pedido que no existe."""
+    partes = re.split(r"(?<=[.!?…])(?=\s)|(?=\n)", texto)
+    limpio = "".join(p for p in partes if not dice_que_arma(p))
+    return re.sub(r"\n{3,}", "\n\n", limpio).strip()
+
+
 def sin_ultima_pregunta(texto: str) -> str:
     halladas = _PREGUNTA.findall(texto)
     if not halladas:

@@ -110,7 +110,7 @@ async def test_el_resumen_conserva_sus_propios_botones() -> None:
     out = await turno(
         Claude(herramienta("armar_pedido", items=[{"producto_id": "tarjeta", "cantidad": 1}])),
         ArmDigital(),
-        "quiero 1",
+        "me la llevo",  # sin decir cuántas: se confirma antes de crear el pedido
         transcript=SALUDO,
     )
     assert out["reply_buttons"] == []

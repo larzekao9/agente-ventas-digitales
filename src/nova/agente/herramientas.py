@@ -164,7 +164,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "armar_pedido",
         "description": (
-            "Prepara el pedido digital y devuelve el RESUMEN que el cliente debe confirmar. "
+            "Arma el pedido digital. Si el cliente ya dijo cuántas y su nombre, el sistema lo CREA "
+            "y le manda el QR en esta misma respuesta; si no, devuelve el RESUMEN para confirmar. "
             "Pide solo productos, cantidades y nombre. Reemplaza el carrito anterior."
         ),
         "input_schema": {
@@ -598,6 +599,75 @@ def _nombre_dicho(t: Turno, propuesto: str) -> str:
     return " ".join(w[:1].upper() + w[1:] for w in limpio.split())
 
 
+_NO_NOMBRE_PROPIO = {"mi", "mis", "su", "sus", "tu", "tus", "la", "el", "para"}
+
+
+def _listo_para_cobrar(t: Turno, items: list[tuple[str, int]], nombre: str) -> bool:
+    """El cliente ya dijo cuántas y a nombre de quién: se crea el pedido y se cobra de una vez.
+
+    Pagar es su confirmación, y sin pagar todavía se puede cambiar. Si la cantidad la puso el modelo
+    o el nombre es dudoso («su mamá»), se le muestra antes el resumen.
+    """
+    if not hasattr(t.arm, "product_media") or len(items) != 1:
+        return False
+    if normalize(nombre).split()[0] in _NO_NOMBRE_PROPIO:
+        return False
+    dichas = [n for x in t.charla_cliente.splitlines() if (n := venta.cantidad_dicha(x))]
+    return bool(dichas) and dichas[-1] == items[0][1]
+
+
+async def _crear_pedido(t: Turno) -> dict[str, Any]:
+    """Crea el pedido del carrito y deja el bloque para pagarlo, con el QR adjunto."""
+    assert t.carrito is not None
+    items = [(ln["id"], int(ln["cantidad"])) for ln in t.carrito["lineas"]]
+    previo = t.carrito.get("reemplaza")
+    creado = await t.arm.create_order(
+        tenant_id=t.tenant_id,
+        resource_id=t.resource_id,
+        items=items,
+        delivery_type="recojo",
+        kapso_message_id=t.message_id,
+        step=t._paso("crear_pedido"),
+        reemplazar=[str(previo)] if previo else None,
+        nombre_cliente=t.carrito.get("nombre"),
+    )
+    t.pedido_creado = creado.codigo
+    nombre_pedido = t.carrito.get("nombre")
+    if nombre_pedido:
+        # Para la próxima compra: no se le vuelve a preguntar.
+        t.nota_memoria["nombre_cliente"] = str(nombre_pedido)
+    t.carrito = None
+    hecho = ", ".join(f"{int(i.cantidad)} × {i.nombre}" for i in creado.items)
+    t.nota_memoria["ultimo_pedido"] = f"{creado.codigo}: {hecho}"
+    bloque = vistas.pedido_creado(
+        creado.codigo,
+        creado.items,
+        creado.total_bs,
+        str(getattr(creado.tipoEntrega, "value", creado.tipoEntrega)),
+        False,
+        descuento=float(getattr(creado, "descuento_bs", 0) or 0),
+        nombre=nombre_pedido,
+    )
+    try:
+        info = await t.arm.get_business_info(tenant_id=t.tenant_id)
+    except (ArmApiError, ArmUnavailableError):
+        info = None
+    if info is not None:
+        bloque += "\n\n" + vistas.formas_de_pago(info.metodosPago, con_qr=info.qr is not None)
+        if info.qr is not None:
+            t.imagen = {"image_base64": info.qr.base64, "mime_type": info.qr.mime}
+    t.vistas.append(bloque)
+    t.vista_fija = True
+    return {
+        "codigo": creado.codigo,
+        "total_bs": creado.total_bs,
+        "siguiente_paso": (
+            "El cliente ya ve el pedido y cómo pagar (con el QR). Escribe solo una frase corta "
+            "de entrada, sin cifras."
+        ),
+    }
+
+
 async def ejecutar(t: Turno, nombre: str, entrada: dict[str, Any]) -> str:
     """Corre una herramienta y devuelve el texto que verá Claude."""
     t.usadas.append(nombre)
@@ -803,6 +873,15 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         t.resumen_previo = False
         if reemplaza := str(e.get("reemplaza_pedido") or "").strip().upper():
             t.carrito["reemplaza"] = reemplaza
+        if _listo_para_cobrar(t, items, nombre_cliente):
+            t.pendiente = None
+            try:
+                creado = await _crear_pedido(t)
+            except Exception:
+                t.carrito = None  # no quedó nada armado: no se le pide confirmar
+                raise
+            t.usadas.append("confirmar_pedido")
+            return creado
         t.resumen_nuevo = vistas.resumen_carrito(
             lineas,
             entrega,
@@ -869,53 +948,7 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
             return {"error": "El cliente aún no vio el resumen. Usa armar_pedido y espera su sí."}
         if not dijo_que_si(t.texto_cliente):
             return {"error": "El cliente no confirmó con un sí claro. Pregúntale si confirma."}
-        items = [(ln["id"], int(ln["cantidad"])) for ln in t.carrito["lineas"]]
-        previo = t.carrito.get("reemplaza")
-        creado = await t.arm.create_order(
-            tenant_id=t.tenant_id,
-            resource_id=t.resource_id,
-            items=items,
-            delivery_type="recojo",
-            kapso_message_id=t.message_id,
-            step=t._paso("crear_pedido"),
-            reemplazar=[str(previo)] if previo else None,
-            nombre_cliente=t.carrito.get("nombre"),
-        )
-        t.pedido_creado = creado.codigo
-        nombre_pedido = t.carrito.get("nombre")
-        if nombre_pedido:
-            # Para la próxima compra: no se le vuelve a preguntar.
-            t.nota_memoria["nombre_cliente"] = str(nombre_pedido)
-        t.carrito = None
-        hecho = ", ".join(f"{int(i.cantidad)} × {i.nombre}" for i in creado.items)
-        t.nota_memoria["ultimo_pedido"] = f"{creado.codigo}: {hecho}"
-        bloque = vistas.pedido_creado(
-            creado.codigo,
-            creado.items,
-            creado.total_bs,
-            str(getattr(creado.tipoEntrega, "value", creado.tipoEntrega)),
-            False,
-            descuento=float(getattr(creado, "descuento_bs", 0) or 0),
-            nombre=nombre_pedido,
-        )
-        try:
-            info = await t.arm.get_business_info(tenant_id=t.tenant_id)
-        except (ArmApiError, ArmUnavailableError):
-            info = None
-        if info is not None:
-            bloque += "\n\n" + vistas.formas_de_pago(info.metodosPago, con_qr=info.qr is not None)
-            if info.qr is not None:
-                t.imagen = {"image_base64": info.qr.base64, "mime_type": info.qr.mime}
-        t.vistas.append(bloque)
-        t.vista_fija = True
-        return {
-            "codigo": creado.codigo,
-            "total_bs": creado.total_bs,
-            "siguiente_paso": (
-                "El cliente ya ve el pedido y cómo pagar (con el QR). Escribe solo una frase corta "
-                "de entrada, sin cifras."
-            ),
-        }
+        return await _crear_pedido(t)
 
     if nombre == "descartar_carrito":
         t.carrito = None

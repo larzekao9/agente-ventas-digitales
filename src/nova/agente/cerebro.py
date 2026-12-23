@@ -77,7 +77,7 @@ Cómo vendes (lo más importante):
   `mostrar_material` en esta vuelta. El video y la foto llegan ANTES que tu texto: no los anuncies
   con «le muestro:», habla como si ya los tuviera («Ahí lo ve abriéndose…»).
 - Haces UNA sola pregunta por mensaje, al final, y siempre es el siguiente paso de la compra:
-  cantidad → nombre → confirmar → pagar → foto del comprobante. Nunca numeres preguntas ni pidas
+  cantidad → nombre → pagar con el QR → foto del comprobante. Nunca numeres preguntas ni pidas
   cantidad y nombre juntos. Lo que el cliente ya dijo no se vuelve a preguntar.
 - Si pregunta cualquier otra cosa, respóndele corto y con la verdad y vuelve enseguida al
   siguiente paso. Nunca cierres con «¿en qué más le ayudo?», «¿qué le parece?» o «quedo atento».
@@ -116,10 +116,12 @@ Cómo trabajas:
 - Son productos digitales: NUNCA hables de delivery, recojo en tienda, envíos físicos ni stock.
 - Cuando quiera comprar y no dijo cuántas, pregunta solo la cantidad (cada una es un enlace
   independiente). Cuando ya la sepas, pregunta solo a nombre de quién va, si aún no lo sabes. Con
-  las dos cosas usa `armar_pedido` de inmediato.
-- Usa `armar_pedido` para mostrar el resumen con los botones [[Confirmar|Cambiar]]. El resumen lo
-  escribe el sistema; tú solo invita a confirmar. Crea el pedido únicamente con `confirmar_pedido`
-  cuando el cliente diga que sí de forma explícita.
+  las dos cosas usa `armar_pedido` de inmediato: el sistema crea el pedido y le manda el QR ahí
+  mismo. No pidas que confirme antes ni vuelvas a preguntar cuántas.
+- Nunca escribas «armando su pedido» ni que está listo sin haber llamado a `armar_pedido`.
+- Si `armar_pedido` devuelve un resumen, lo escribe el sistema: tú solo invita a confirmar y usa
+  `confirmar_pedido` cuando el cliente diga que sí de forma explícita.
+- Para corregir el nombre de un pedido sin pagar usa `armar_pedido` con `reemplaza_pedido`.
 - Para cambiar un pedido sin pagar usa `modificar_pedido` con su código.
 - Pagos: da los datos con `datos_de_pago` (QR y monto exacto) y pide la foto del comprobante.
   Al recibirla, usa `registrar_comprobante` y responde que una persona lo revisará.
@@ -425,12 +427,11 @@ async def _conversar(
         # al modelo para una frase de entrada.
         if (
             intro_resumen
-            and t.resumen_nuevo
-            and t.resumen_nuevo != previo
             and llamadas
             and all(b.name == "armar_pedido" for b in llamadas)
+            and (t.pedido_creado or (t.resumen_nuevo and t.resumen_nuevo != previo))
         ):
-            return intro_resumen
+            return "¡Listo!" if t.pedido_creado else intro_resumen
     logger.warning("herramientas_demasiadas_vueltas", usadas=t.usadas)
     return ""
 
@@ -546,6 +547,11 @@ _MOTIVOS = {
     "resumen_sin_armar": (
         "armaste un resumen y preguntaste si confirma sin usar `armar_pedido`; úsalo (el sistema "
         "muestra el resumen) y solo invita a confirmar"
+    ),
+    "pedido_sin_armar": (
+        "dijiste que estás armando el pedido, pero no llamaste a `armar_pedido`: no existe ningún "
+        "pedido. Si ya sabes cuántas y a nombre de quién, llámalo ahora; si falta un dato, "
+        "pregunta solo ese"
     ),
     "ungrounded_order_code": (
         "escribiste un código de pedido que no sale de las herramientas; no pongas códigos de "
@@ -746,6 +752,11 @@ def _revisar(texto: str, t: Turno, permitido: str) -> list[str]:
     copiado = "resumen de su pedido" in plano and not t.resumen_nuevo
     if inventado or copiado:
         promesas.append("resumen_sin_armar")
+    # Haberlo intentado no basta: si el sistema falló, tampoco hay pedido.
+    sin_pedido = sin_carrito and not (t.pedido_creado or t.pedidos_abiertos)
+    sin_pedido = sin_pedido and not _OTRA_GESTION.search(plano)
+    if sin_pedido and _en_venta(t) and venta.dice_que_arma(texto):
+        promesas.append("pedido_sin_armar")
     return [*([] if revision.ok else revision.violations), *promesas]
 
 
@@ -982,6 +993,58 @@ async def _acompanar_con_foto(t: Turno, texto: str, transcript: list[dict[str, s
                 return
 
 
+async def _cerrar_de_una(
+    t: Turno, texto: str, charla: list[dict[str, str]], trato: str
+) -> str | None:
+    """Con cantidad y nombre ya dichos, el código crea el pedido y cobra si el modelo no lo hizo.
+
+    Caso real: «4» → «Lucia Prueba» → «Armando tu pedido… ¿Con cuántas empezamos?», sin pedido
+    ni QR, y otra vez lo mismo en cada respuesta.
+    """
+    producto = _en_venta(t)
+    if (
+        not producto
+        or t.carrito
+        or t.pendiente
+        or t.foto
+        or t.pedidos_abiertos
+        or t.pasar_a_persona
+        or t.fuera_de_tema
+        or (_DE_GESTION | {"armar_pedido", "modificar_pedido", "descartar_carrito"}) & set(t.usadas)
+        or not venta.toca_vender(t.texto_cliente)
+        or venta.es_delicado(t.texto_cliente)
+    ):
+        return None
+    cantidad, nombre = venta.datos_del_pedido(charla)
+    if not cantidad or not nombre:
+        return None
+    # El modelo también lo entendió así: dice que lo arma, o el cliente acaba de dar la cantidad o
+    # el nombre (y el modelo lo llama por él).
+    primero = _plano(nombre).split()[0]
+    dio_nombre = t.texto_cliente.strip(" .,;:!¡\n") == nombre and primero in _plano(texto)
+    if not (venta.dice_que_arma(texto) or venta.cantidad_dicha(t.texto_cliente) or dio_nombre):
+        return None
+    await ejecutar(
+        t,
+        "armar_pedido",
+        {"items": [{"producto_id": producto, "cantidad": cantidad}], "nombre": nombre},
+    )
+    if not t.pedido_creado:
+        if t.carrito:
+            return None
+        logger.warning("pedido_no_se_pudo_crear", detalle=t.salidas[-1][:200])
+        return (
+            "Disculpe, no pude registrar su pedido en este momento. "
+            "¿Quiere que lo intente otra vez?"
+            if trato == "usted"
+            else "Disculpa, no pude registrar tu pedido en este momento. "
+            "¿Quieres que lo intente otra vez?"
+        )
+    logger.warning("pedido_cerrado_por_codigo", cantidad=cantidad)
+    t.botones = []
+    return "¡Listo! Con esto ya puede pagar:" if trato == "usted" else "¡Listo! Ya puedes pagar:"
+
+
 def _qr_recien_enviado(transcript: list[dict[str, str]]) -> bool:
     """La respuesta anterior ya llevaba el QR."""
     for m in reversed(transcript):
@@ -1049,7 +1112,13 @@ async def _cumplir_material(t: Turno, texto: str, transcript: list[dict[str, str
 
 
 def _con_cierre(
-    texto: str, t: Turno, trato: str, turno: int, *, qr_a_la_vista: bool = False
+    texto: str,
+    t: Turno,
+    trato: str,
+    turno: int,
+    *,
+    qr_a_la_vista: bool = False,
+    datos: tuple[int, str] = (0, ""),
 ) -> str:
     """Ninguna respuesta de venta queda sin invitar al siguiente paso."""
     if (
@@ -1063,7 +1132,10 @@ def _con_cierre(
     pregunta = venta.pregunta_final(texto)
     qr_a_la_vista = (qr_a_la_vista or t.qr_empujado) and bool(t.pedidos_abiertos)
     por_pagar = bool(t.pedidos_abiertos) and not t.carrito
-    if (qr_a_la_vista and venta.ofrecio_qr(texto)) or (
+    falta_nombre = bool(datos[0]) and not datos[1] and not t.pedidos_abiertos and not t.carrito
+    if falta_nombre and venta.cantidad_dicha(t.texto_cliente) and venta.pide_cantidad(texto):
+        texto = venta.sin_ultima_pregunta(texto)  # acaba de decir cuántas
+    elif (qr_a_la_vista and venta.ofrecio_qr(texto)) or (
         por_pagar and venta.pide_cantidad(texto) and not venta.pide_algo_mas(t.texto_cliente)
     ):
         # Con el pedido hecho lo que falta es el pago, no preguntar cuántas ni si quiere el QR.
@@ -1082,6 +1154,8 @@ def _con_cierre(
             f"{su} pedido {p['codigo']} por {vistas.bs(p['total_bs'])} sigue pendiente de pago. "
             f"¿{le.capitalize()} paso el QR para pagarlo ahora?"
         )
+    elif falta_nombre:
+        siguiente = "¿A nombre de quién va el pedido?"
     else:
         siguiente = venta.cierre(trato, turno)
         if not _nombre_venta(t).split(" ")[0].endswith("a"):
@@ -1305,6 +1379,9 @@ async def turno_con_herramientas(
     forzado = bool(texto)
     if not forzado:
         texto, t.botones = sacar_opciones(await _conversar_o_cerrar(gateway, t, sistema, mensajes))
+    dialogo = [*transcript, {"role": "user", "content": user_input}]
+    if not forzado and (cierre := await _cerrar_de_una(t, texto, dialogo, settings.agent_trato)):
+        texto, forzado = cierre, True
     problemas = (
         [] if forzado else (_revisar_todo(texto, t, charla, transcript) if texto else ["sin_texto"])
     )
@@ -1332,6 +1409,10 @@ async def turno_con_herramientas(
         problemas = _revisar_todo(texto, t, charla, transcript) if texto else ["sin_texto"]
         # La forma se pide una vez; si no salió perfecta, la respuesta igual sirve.
         problemas = [p for p in problemas if p not in ("texto_apretado", "texto_largo")]
+        if "pedido_sin_armar" in problemas:
+            # Falta un dato: se quita la frase falsa y el cierre pregunta lo que falta.
+            texto = venta.sin_decir_que_arma(texto)
+            problemas.remove("pedido_sin_armar")
 
     usado_respaldo = bool(problemas)
     if usado_respaldo:
@@ -1342,6 +1423,8 @@ async def turno_con_herramientas(
         t.vistas = list(dict.fromkeys(t.vistas))
         texto, t.botones = ("" if t.vistas else RESPALDO), []
     digital = bool(_en_venta(t))
+    if t.pedido_creado and not forzado and not usado_respaldo:
+        texto = venta.sin_ultima_pregunta(texto) if venta.pide_cantidad(texto) else texto
     if digital and not forzado and not usado_respaldo:
         texto = venta.pasos_en_orden(re.sub(r"\[envió [^\]]*\]", "", texto).strip())
         texto = await _cumplir_tema_escrito(t, texto)
@@ -1365,6 +1448,7 @@ async def turno_con_herramientas(
             settings.agent_trato,
             base["turn_count"],
             qr_a_la_vista=_qr_recien_enviado(transcript),
+            datos=venta.datos_del_pedido(dialogo),
         )
     elegir = digital and " o " in venta.pregunta_final(texto)  # «¿esto o lo otro?» no es sí/no
     if not t.botones and not t.resumen_nuevo and not elegir and _PREGUNTA_SI_NO.search(texto):
