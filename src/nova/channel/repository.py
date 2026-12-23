@@ -323,12 +323,12 @@ async def known_inbound_ids(
 
 
 async def discard_wait_notices(conn: AsyncConn, *, tenant_id: str, conversation_id: int) -> None:
-    """Ya hay respuesta: el «estamos con una demora» que no alcanzó a salir no se manda."""
+    """Ya hay respuesta: la demora o el recordatorio que no alcanzaron a salir no se mandan."""
     async with conn.cursor() as cur:
         await cur.execute(
             "UPDATE outbox_messages SET status = 'failed', last_error = 'aviso ya innecesario' "
             "WHERE tenant_id = %s AND conversation_id = %s AND status = 'pending' "
-            "AND payload_json->>'aviso' = 'espera'",
+            "AND payload_json->>'aviso' IN ('espera', 'seguimiento')",
             (tenant_id, conversation_id),
         )
 

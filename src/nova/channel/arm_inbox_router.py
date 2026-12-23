@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 from nova.channel import repository
 from nova.channel.dispatcher import dispatch_outbox_batch
 from nova.channel.kapso_adapter import KapsoAdapter
+from nova.channel.seguimiento import nota_del_lead
 from nova.channel.tenants import settings_for_tenant
 from nova.config import get_settings, omitir_simulados
 from nova.execution.commerce_flow import build_resource_id
@@ -342,6 +343,11 @@ async def obtener_mensajes(
             {"tenant": tenant_id, "conv": conv_id, "antes": antes_dt, "limite": limite},
         )
         rows: list[dict[str, Any]] = await cur.fetchall()
+        nota = (
+            None
+            if antes_dt
+            else await nota_del_lead(conn, tenant_id=tenant_id, conversation_id=conv_id)
+        )
 
     est = _estado_conversacion(str(conv["status"]), conv.get("tomada_por"))
     mensajes = [
@@ -360,6 +366,8 @@ async def obtener_mensajes(
         }
         for r in reversed(rows)
     ]
+    if nota:
+        mensajes.append(nota)
     return {
         "conversacion": {
             "id": str(conv["id"]),

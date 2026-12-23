@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     # Fecha ISO desde la que se buscan en Kapso mensajes que no llegaron (vacío = no se buscan).
     recuperar_entrantes_desde: str = ""
     recuperar_entrantes_cada: float = Field(default=120.0, ge=10.0)
+    # Horas de silencio tras las que se clasifica al cliente y se le escribe una vez más (0 = no).
+    seguimiento_horas: float = Field(default=2.0, ge=0.0, le=20.0)
+    # Fecha ISO: a quien escribió por última vez antes no se le manda (vacío = últimas 23 h).
+    seguimiento_desde: str = ""
     # Cerebro del agente: solo «herramientas» con MODEL_PROVIDER=anthropic para productos digitales.
     agent_mode: Literal["actual", "herramientas"] = "herramientas"
     # Trato al cliente en las respuestas del cerebro con herramientas.

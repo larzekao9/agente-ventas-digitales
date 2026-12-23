@@ -171,6 +171,11 @@ def test_bandeja_rechaza_firma_invalida_y_tenant_ajeno(monkeypatch: pytest.Monke
 def test_bandeja_lista_mensajes_responder_y_ventana_cerrada(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+
+    async def sin_nota(*_a: Any, **_kw: Any) -> None:
+        return None
+
+    monkeypatch.setattr(arm_inbox_router, "nota_del_lead", sin_nota)
     monkeypatch.setattr(
         arm_inbox_router,
         "get_settings",

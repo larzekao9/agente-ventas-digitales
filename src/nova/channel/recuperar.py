@@ -51,13 +51,15 @@ def como_webhook(mensaje: dict[str, Any], phone_number_id: str) -> dict[str, Any
     }
 
 
-async def _historial(settings: Settings, desde: datetime, http: httpx.AsyncClient) -> list[Any]:
+async def historial(
+    settings: Settings, desde: datetime, http: httpx.AsyncClient, *, direccion: str = "inbound"
+) -> list[Any]:
     url = (
         f"{settings.kapso_api_base_url.rstrip('/')}/meta/whatsapp/v24.0/"
         f"{settings.kapso_phone_number_id}/messages"
     )
     params = {
-        "direction": "inbound",
+        "direction": direccion,
         "since": desde.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "limit": "100",
         "fields": "kapso(default)",
@@ -87,7 +89,7 @@ async def recuperar_entrantes(
     nuevos = 0
     mensajes = [
         (cuando, m)
-        for m in await _historial(settings, desde, http)
+        for m in await historial(settings, desde, http)
         if isinstance(m, dict)
         and m.get("id")
         and (m.get("kapso") or {}).get("direction") == "inbound"
