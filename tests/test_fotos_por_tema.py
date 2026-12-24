@@ -159,3 +159,14 @@ async def test_con_el_pedido_hecho_no_se_pide_el_nombre_otra_vez() -> None:
     )
     assert "nombre de quién" not in out["reply_text"]
     assert out["reply_text"].endswith("¿Le paso el QR para pagarlo ahora?")
+
+
+async def test_si_acepta_ver_como_se_arma_sale_la_foto() -> None:
+    oferta = "¿Quiere ver el paso a paso de cómo se arma desde el celular antes de pagar?"
+    out = await turno(
+        Claude(texto("Así la arma. ¿Cuántas le preparo?")),
+        ArmConTemas(),
+        "Sí",
+        transcript=charla(oferta),
+    )
+    assert [f["image_url"] for f in out["outbound_image"]["fotos"]] == ["https://t.test/6.png"]

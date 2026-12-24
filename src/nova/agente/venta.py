@@ -41,7 +41,11 @@ _NO_VENDER = re.compile(
     r"no,? gracias|no (lo |la )?quiero|no me interesa|no me escrib\w*|deje de|dejen de|"
     r"chau|adios|hasta luego)\b|^\W*(no|nada|ningun[oa])\b\W*$"
 )
-_NOMBRE = re.compile(r"\ba nombre de quien\b|\b(su|tu) nombre\b|\bcomo se llama\b")
+# «¿A nombre de quién…?», «¿Con qué nombre va el pedido?»: el modelo lo pregunta de muchas formas.
+_NOMBRE = re.compile(
+    r"\ba nombre de quien\b|\b(su|tu|que|cual) nombre\b|\bnombre\b[^?\n]{0,30}\bpedido\b|"
+    r"\bpedido\b[^?\n]{0,30}\bnombre\b|\bcomo (se llama|te llamas)\b"
+)
 _ES_PREGUNTA = re.compile(r"^(cuant|cual|que|quien|como|donde|a nombre)\w*\b")
 _CIERRES = {
     "usted": (
@@ -321,6 +325,12 @@ def temas_que_pide(texto_cliente: str) -> list[str]:
     if tema in ("", "como_llega") and _PIDE_INFO.search(p):
         return ["como_llega", "panel"]
     return [tema] if tema else []
+
+
+def temas_que_acepta(ultimo_mensaje: str) -> list[str]:
+    """«¿Quiere ver cómo se arma antes de pagar?» → «Sí»: aceptó ver eso."""
+    pregunta = re.sub(r"\bantes de pagar\b", "", pregunta_final(ultimo_mensaje))
+    return temas_que_pide(pregunta) if re.search(r"\bver\b|\bmuestr\w*", pregunta) else []
 
 
 def habla_del_pago(texto_cliente: str) -> bool:
@@ -632,7 +642,8 @@ def pide_cantidad(texto: str) -> bool:
 
 
 def pide_nombre(texto: str) -> bool:
-    return bool(_NOMBRE.search(pregunta_final(texto)))
+    pregunta = pregunta_final(texto)
+    return bool(_NOMBRE.search(pregunta)) and not _NOMBRE_EN_LA_TARJETA.search(pregunta)
 
 
 _NUMEROS = {
@@ -649,7 +660,10 @@ _QUIERO_CANTIDAD = re.compile(
     rf"\b(quiero|quisiera|deme|dame|necesito|llevo) (solo )?{_NUMERO}\b"
     r"(?= tarjetas?\b| para\b|\W*$|\s*[,.\n])"
 )
-_PIDIO_NOMBRE = re.compile(r"\ba nombre de quien\b|\bcual es (su|tu) nombre\b|\bcomo se llama\b")
+# El nombre que irá escrito en la tarjeta no es el del pedido.
+_NOMBRE_EN_LA_TARJETA = re.compile(
+    r"\bnombre\b[^?\n]{0,30}\b(en|llev\w*|pon\w*|escrib\w*)\b[^?\n]{0,20}\b(tarjeta|carta|sobre)\b"
+)
 _NO_ES_NOMBRE = re.compile(
     r"\b(si|no|ok|okey|dale|ya|bueno|listo|claro|hola|gracias|chau|quiero|quisiera|deme|dame|puedo|"
     r"puede|pueden|que|como|cuando|cuant[oa]s?|donde|cual|quien|porque|precio|caro|cuesta|esta|es|"
@@ -659,6 +673,8 @@ _NO_ES_NOMBRE = re.compile(
 _DICE_QUE_ARMA = re.compile(
     r"\b(armando|preparando|registrando|creando|generando)\b[^.?!\n]{0,25}\b(pedido|tarjetas?)\b|"
     r"\b(armo|preparo|registro|creo|genero)\b (ya |ahora )?(el|su|tu) pedido\b|"
+    r"\b(voy|vamos|procedo) a (armar|preparar|registrar|crear|generar)(le|te)? (ya |ahora )?"
+    r"(el|su|tu) pedido\b|"
     r"\bya (arme|registre|cree|prepare)\b[^.?!\n]{0,20}\bpedido\b|"
     r"\bpedido\b[^.?!\n]{0,20}\b(quedo|esta|queda) (armado|registrado|creado|listo|hecho)\b"
 )
@@ -692,7 +708,7 @@ def datos_del_pedido(charla: list[dict[str, str]]) -> tuple[int, str]:
         if m.get("role") == "assistant":
             if _PEDIDO_HECHO.search(plano(dicho).replace("*", "")):
                 cantidad = 0  # lo que pidió antes ya está en ese pedido
-            pregunto_nombre = bool(_PIDIO_NOMBRE.search(plano(pregunta_final(dicho))))
+            pregunto_nombre = pide_nombre(dicho)
             continue
         cantidad = cantidad_dicha(dicho) or cantidad
         if pregunto_nombre and parece_nombre(dicho):

@@ -183,3 +183,46 @@ def test_parece_nombre(dicho: str, es: bool) -> None:
 )
 def test_dice_que_arma(dicho: str, arma: bool) -> None:
     assert venta.dice_que_arma(dicho) is arma
+
+
+# Caso real (23-12-2026): dio el nombre, no se tomó, y se lo volvieron a pedir dos mensajes después.
+CON_QUE_NOMBRE = charla(
+    "Para mi hermana",
+    "¿Cuántas tarjetas le preparo?",
+    "Quiero 1",
+    "¡Listo!\n\n¿Con qué nombre va el pedido? (Así queda registrado para quien la va a recibir.)",
+)
+VOY_A_ARMAR = (
+    "¡Listo! Con 1 tarjeta para Lucia Prueba, voy a armar su pedido ahora 🎄\n\n"
+    "¿Quiere ver el paso a paso de cómo se arma desde el celular antes de pagar?"
+)
+
+
+async def test_con_que_nombre_va_tambien_es_pedir_el_nombre() -> None:
+    arm = ArmConQr()
+    out = await turno(Claude(texto(VOY_A_ARMAR)), arm, "Lucia Prueba", transcript=CON_QUE_NOMBRE)
+    cobrado(out, arm, 1, "Lucia Prueba")
+
+
+async def test_si_anuncia_el_qr_con_todo_dicho_lo_manda() -> None:
+    arm = ArmConQr()
+    antes = [*CON_QUE_NOMBRE, *charla("Lucia Prueba", VOY_A_ARMAR)]
+    anuncio = "Ahora le paso el QR para pagar los Bs 20,00.\n\n¿A nombre de quién va el pedido?"
+    out = await turno(Claude(texto(anuncio)), arm, "Sí", transcript=antes)
+    cobrado(out, arm, 1, "Lucia Prueba")
+
+
+@pytest.mark.parametrize(
+    ("pregunta", "pide"),
+    [
+        ("¿Con qué nombre va el pedido?", True),
+        ("¿Qué nombre pongo en el pedido?", True),
+        ("¿Me da su nombre?", True),
+        ("¿Cómo te llamas?", True),
+        ("¿A nombre de quién lo registro?", True),
+        ("¿Qué nombre quiere que lleve la tarjeta?", False),
+        ("¿Para quién la quiere preparar?", False),
+    ],
+)
+def test_pide_nombre(pregunta: str, pide: bool) -> None:
+    assert venta.pide_nombre(f"¡Perfecto!\n\n{pregunta}") is pide

@@ -1080,6 +1080,9 @@ async def _es_del_tema(t: Turno, producto: str, foto: dict[str, Any], tema: str)
 async def _mostrar_tema(t: Turno, transcript: list[dict[str, str]]) -> str:
     """Si pregunta cómo es, cómo funciona o cómo se arma, salen las fotos que lo contestan."""
     temas = venta.temas_que_pide(t.texto_cliente)
+    if not temas and dijo_que_si(t.texto_cliente):
+        dichos = [m["content"] for m in transcript if m.get("role") == "assistant"]
+        temas = venta.temas_que_acepta(dichos[-1] if dichos else "")
     if not temas or t.foto or not venta.toca_vender(t.texto_cliente):
         return ""
     if venta.solo_pide_info(t.texto_cliente) and not any(
@@ -1175,7 +1178,8 @@ async def _cerrar_de_una(
     # el nombre (y el modelo lo llama por él).
     primero = _plano(nombre).split()[0]
     dio_nombre = t.texto_cliente.strip(" .,;:!¡\n") == nombre and primero in _plano(texto)
-    if not (venta.dice_que_arma(texto) or venta.cantidad_dicha(t.texto_cliente) or dio_nombre):
+    anuncia = venta.dice_que_arma(texto) or venta.anuncia_qr(texto)
+    if not (anuncia or venta.cantidad_dicha(t.texto_cliente) or dio_nombre):
         return None
     await ejecutar(
         t,
