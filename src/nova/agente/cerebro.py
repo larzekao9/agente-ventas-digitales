@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import structlog
 
-from nova.agente import catalogo, venta, vistas
+from nova.agente import catalogo, guiones, venta, vistas
 from nova.agente.herramientas import (
     TOOLS,
     Turno,
@@ -77,7 +77,7 @@ Insistencia moderada:
   enlazada con lo que acaba de decir: para quién sería, dejarla lista hoy, cuántas quiere.
 - Un «ok», «ya veo» o «qué bonito» no se contesta con un «¡Perfecto!» suelto: da una razón corta
   para regalarla e invita. Si duda o lo ve caro, una ventaja real y una invitación más.
-- No ofrezcas el QR si todavía no hay un pedido: primero cuántas y su nombre.
+- No ofrezcas el QR si todavía no hay un pedido: primero cuántas.
 - Eso no es presionar: ni culpa, ni apuros, ni la misma pregunta dos veces.
 
 Fiado y crédito:
@@ -110,12 +110,14 @@ Cómo vendes (lo más importante):
   `mostrar_material` en esta vuelta. El video y la foto llegan ANTES que tu texto: no los anuncies
   con «le muestro:», habla como si ya los tuviera («Ahí lo ve abriéndose…»).
 - Haces como mucho UNA pregunta por mensaje, al final, y lleva al siguiente paso de la compra:
-  cantidad → nombre → pagar con el QR → foto del comprobante. Nunca numeres preguntas ni pidas
-  cantidad y nombre juntos. Lo que el cliente ya dijo no se vuelve a preguntar.
+  cantidad → pagar con el QR → foto del comprobante. Nunca numeres preguntas ni preguntes el
+  nombre: el sistema ya lo tiene. Lo que el cliente ya dijo no se vuelve a preguntar.
 - Si pregunta cualquier otra cosa, respóndele corto y con la verdad y vuelve enseguida al
   siguiente paso. Nunca cierres con «¿en qué más le ayudo?», «¿qué le parece?» o «quedo atento».
 - Si duda («lo pienso», «está caro»), responde a su duda con una ventaja real del producto e
-  invítalo una vez más. Si dice claramente que no, o tiene un reclamo, no insistas: ayúdalo.
+  invítalo una vez más. Si sigue sin confiar, ofrécele hablar con una persona del equipo: no le
+  repitas las razones ni el cobro. Si dice claramente que no, o tiene un reclamo, no insistas:
+  ayúdalo.
 - Si tiene un pedido sin pagar, ayúdalo a pagarlo sin repetírselo en cada mensaje. El QR lo adjunta
   el sistema cuando lo pide: no digas que lo mandas si no usaste `datos_de_pago`.
 - Tú no puedes escribirle después por tu cuenta: nunca ofrezcas avisarle más tarde.
@@ -146,10 +148,8 @@ Cómo trabajas:
 - En el primer mensaje saluda con el nombre de la tienda y presenta el producto.
 - Son productos digitales: NUNCA hables de delivery, recojo en tienda, envíos físicos ni stock.
 - Cuando quiera comprar y no dijo cuántas, pregunta solo la cantidad (cada una es un enlace
-  independiente). Cuando ya la sepas, pregunta solo el nombre DEL CLIENTE, si aún no lo sabes:
-  es para registrar el pedido, no va en la tarjeta ni es el de quien la recibe. Con
-  las dos cosas usa `armar_pedido` de inmediato: el sistema crea el pedido y le manda el QR ahí
-  mismo. No pidas que confirme antes ni vuelvas a preguntar cuántas.
+  independiente). Cuando la sepas usa `armar_pedido` de inmediato: el sistema crea el pedido y le
+  manda el QR ahí mismo. No le preguntes su nombre ni que confirme, ni vuelvas a preguntar cuántas.
 - Nunca escribas «armando su pedido» ni que está listo sin haber llamado a `armar_pedido`.
 - Si `armar_pedido` devuelve un resumen, lo escribe el sistema: tú solo invita a confirmar y usa
   `confirmar_pedido` cuando el cliente diga que sí de forma explícita.
@@ -955,7 +955,9 @@ async def _abrir_venta(t: Turno, transcript: list[dict[str, str]]) -> str:
     return (
         f"El sistema ya le manda {material} del producto justo antes de tu mensaje"
         + (" y pone la ficha con el precio dentro de él" if not t.pedidos_abiertos else "")
-        + ". No llames a `mostrar_material` ni a `mostrar_productos`, no repitas la ficha ni el "
+        + ". Si preguntó algo, contéstaselo primero y con el dato exacto; la tienda vende un solo "
+        "producto, así que nunca le preguntes cuál busca. "
+        "No llames a `mostrar_material` ni a `mostrar_productos`, no repitas la ficha ni el "
         "precio y no anuncies el video. Escribe en este orden, con una línea en "
         "blanco entre partes: un saludo corto que responda a lo que dijo; una sola frase emotiva "
         "sobre regalárselo a alguien querido (también si ya es cliente), a partir de esta "
@@ -1063,14 +1065,14 @@ def _responder_fiado(t: Turno, transcript: list[dict[str, str]], trato: str, ult
     ):
         return ""
     dialogo = [*transcript, {"role": "user", "content": t.texto_cliente}]
-    cantidad, nombre = venta.datos_del_pedido(dialogo)
+    cantidad, _ = venta.datos_del_pedido(dialogo)
     le = "le" if trato == "usted" else "te"
     if t.pedidos_abiertos:
         siguiente = f"¿{le.capitalize()} paso el QR del pedido {t.pedidos_abiertos[-1]['codigo']}?"
     elif t.carrito:
         siguiente = "¿Confirma el pedido?" if trato == "usted" else "¿Confirmas el pedido?"
-    elif cantidad and not nombre:
-        siguiente = venta.pedir_nombre(trato)
+    elif cantidad:
+        siguiente = guiones.retomar(cantidad, usted=trato == "usted", guardada=True)
     elif veces:
         siguiente = f"¿{le.capitalize()} dejo una guardada?"
     else:
@@ -1096,6 +1098,138 @@ async def _cobrar(t: Turno, transcript: list[dict[str, str]], trato: str) -> str
     if not (acepta or venta.pide_pagar(t.texto_cliente)) or not await _bloque_de_cobro(t):
         return ""
     return "¡Listo! Con esto ya puede pagar:" if trato == "usted" else "¡Listo! Ya puedes pagar:"
+
+
+_PIDE_OTRA = re.compile(r"\b(otr[oa]s?|mas|aparte)\b")
+
+
+async def _comprar_de_una(
+    t: Turno, transcript: list[dict[str, str]], charla: list[dict[str, str]], trato: str
+) -> str:
+    """«Quiero 2» → pedido y QR en esa misma respuesta, sin preguntar nada más ni gastar la IA."""
+    producto, dicho = _en_venta(t), t.texto_cliente
+    ultimo = next((m["content"] for m in reversed(transcript) if m["role"] == "assistant"), "")
+    if (
+        not producto
+        or t.carrito
+        or t.pendiente
+        or t.foto
+        or t.fuera_de_tema
+        or "?" in dicho
+        and not venta.pide_pagar(dicho)
+        or (t.en_revision and not _PIDE_OTRA.search(_plano(dicho)))
+        or not venta.toca_vender(dicho)
+        or venta.es_delicado(dicho)
+        or PERSON_RE.search(normalize(dicho))
+    ):
+        return ""
+    usted = trato == "usted"
+    cantidad, nombre = venta.datos_del_pedido(charla)
+    ahora = venta.cantidad_dicha(dicho) or int(venta.acepta_una(dicho, ultimo))
+    if t.pedidos_abiertos:
+        # Volvió a tocar «Quiero 1» con ese pedido sin pagar: se le cobra, no se le hace otro.
+        hay = sum(int(ln["cantidad"]) for ln in t.pedidos_abiertos[-1]["lineas"])
+        otra = _PIDE_OTRA.search(_plano(dicho))
+        if ahora != hay or otra or not await _bloque_de_cobro(t):
+            return ""
+        return "¡Listo! Con esto ya puede pagar:" if usted else "¡Listo! Ya puedes pagar:"
+    ofrecio = re.search(r"\b(preparo|dejo)\b", venta.pregunta_final(ultimo))
+    if not ahora and cantidad and (venta.pide_pagar(dicho) or (ofrecio and venta.acepta(dicho))):
+        ahora = cantidad
+    if not ahora:
+        if not venta.pide_pagar(dicho):
+            return ""
+        le = "le" if usted else "te"
+        return f"Sí, se paga con QR desde la app del banco 😊\n\n¿Cuántas {le} preparo?"
+    t.cantidad_dicha = ahora
+    pedido = {"items": [{"producto_id": producto, "cantidad": ahora}], "nombre": nombre}
+    await ejecutar(t, "armar_pedido", pedido)
+    if not t.pedido_creado:
+        # Sin sistema no se promete nada: sigue el camino de siempre, que se lo dice.
+        t.carrito, t.resumen_nuevo = None, ""
+        return ""
+    hola = "" if ultimo or not t.nombre_tienda else f"¡Hola! Bienvenido a *{t.nombre_tienda}* 🎄 "
+    listo = "¡Listo! Con esto ya puede pagar:" if usted else "¡Listo! Ya puedes pagar:"
+    return hola + listo
+
+
+async def _resolver_duda(
+    t: Turno, transcript: list[dict[str, str]], trato: str
+) -> tuple[str, list[str]]:
+    """Confianza, precio, «lo pienso», «no tengo saldo» y para quién: respuestas ya aprobadas."""
+    producto = _en_venta(t)
+    if (
+        not producto
+        or not transcript
+        or t.carrito
+        or t.pendiente
+        or t.foto
+        or t.en_revision
+        or not venta.toca_vender(t.texto_cliente)
+        or PERSON_RE.search(normalize(t.texto_cliente))
+    ):
+        return "", []
+    usted, con_pedido = trato == "usted", bool(t.pedidos_abiertos)
+    clave = guiones.que_duda(t.texto_cliente)
+    if con_pedido and (clave == "persona" or guiones.dice_para_quien(t.texto_cliente)):
+        # Caso real: «Bueno es para Mariela» → «Disculpe, no pude revisar eso bien».
+        texto = (
+            "Qué lindo 🥰 Eso lo escribe usted en la tarjeta cuando le llegue su enlace. "
+            "Solo falta el pago y la foto del comprobante."
+            if usted
+            else "Qué lindo 🥰 Eso lo escribes tú en la tarjeta cuando te llegue tu enlace. "
+            "Solo falta el pago y la foto del comprobante."
+        )
+        return ("", []) if guiones.ya_se_lo_dijo(texto, transcript) else (texto, [])
+    if not clave or (clave == "pensarlo" and con_pedido):  # con pedido se le recuerda el QR
+        return "", []
+    titular, devuelve = "", False
+    if clave == "confianza":
+        with contextlib.suppress(Exception):
+            info = await t.arm.get_business_info(tenant_id=t.tenant_id)
+            titular = guiones.titular_del_qr(info.metodosPago)
+        devuelve = await guiones.devuelve_si_no_se_uso(t.arm, t.tenant_id)
+    monto = next(float(p.precio_bs) for p in t.productos if str(p.id) == producto)
+    texto, botones = guiones.resolver_duda(
+        clave,
+        t.texto_cliente,
+        usted=usted,
+        monto=monto,
+        titular=titular,
+        devuelve=devuelve,
+        con_pedido=con_pedido,
+    )
+    if clave == "confianza" and guiones.ya_se_lo_dijo(texto, transcript):
+        texto, botones = guiones.ofrecer_persona(usted=usted), ["Sí"]
+    return ("", []) if guiones.ya_se_lo_dijo(texto, transcript) else (texto, botones)
+
+
+async def _apertura_fija(t: Turno, trato: str) -> str:
+    """La ficha con la demo ya salió de la plataforma: aquí se dice en el mensaje aprobado."""
+    producto = next((p for p in t.productos if str(p.id) == _en_venta(t)), None)
+    if (
+        producto is None
+        or t.pedidos_abiertos
+        or t.en_revision
+        or not t.nombre_tienda
+        or "navidad" not in _plano(producto.nombre)
+        or not guiones.es_entrada_generica(t.texto_cliente)
+    ):
+        return ""
+    enlaces = extract_urls("\n".join(t.vistas))
+    if not enlaces:
+        with contextlib.suppress(Exception):  # sin demo, el video ya la muestra
+            material = await t.arm.product_media(  # type: ignore[attr-defined]
+                tenant_id=t.tenant_id, product_id=str(producto.id)
+            )
+            enlaces = [str(material.demoUrl)] if material.demoUrl else []
+    t.vistas = []
+    return guiones.apertura(
+        producto,
+        tienda=t.nombre_tienda,
+        demo=enlaces[0] if enlaces else "",
+        usted=trato == "usted",
+    )
 
 
 async def _cumplir_qr(t: Turno, texto: str) -> str:
@@ -1203,7 +1337,7 @@ def _sumar_foto(t: Turno, foto: dict[str, Any]) -> None:
 async def _cerrar_de_una(
     t: Turno, texto: str, charla: list[dict[str, str]], trato: str
 ) -> str | None:
-    """Con cantidad y nombre ya dichos, el código crea el pedido y cobra si el modelo no lo hizo.
+    """Con la cantidad ya dicha, el código crea el pedido y cobra si el modelo no lo hizo.
 
     Caso real: «4» → «Lucia Prueba» → «Armando tu pedido… ¿Con cuántas empezamos?», sin pedido
     ni QR, y otra vez lo mismo en cada respuesta.
@@ -1215,6 +1349,7 @@ async def _cerrar_de_una(
         or t.pendiente
         or t.foto
         or t.pedidos_abiertos
+        or (t.en_revision and not _PIDE_OTRA.search(_plano(t.texto_cliente)))
         or t.pasar_a_persona
         or t.fuera_de_tema
         or (_DE_GESTION | {"armar_pedido", "modificar_pedido", "descartar_carrito"}) & set(t.usadas)
@@ -1223,12 +1358,14 @@ async def _cerrar_de_una(
     ):
         return None
     cantidad, nombre = venta.datos_del_pedido(charla)
-    if not cantidad or not nombre:
+    if not cantidad:
         return None
     # El modelo también lo entendió así: dice que lo arma, o el cliente acaba de dar la cantidad o
     # el nombre (y el modelo lo llama por él).
-    primero = _plano(nombre).split()[0]
-    dio_nombre = t.texto_cliente.strip(" .,;:!¡\n") == nombre and primero in _plano(texto)
+    primero = (_plano(nombre).split() or ["\0"])[0]
+    dio_nombre = (
+        bool(nombre) and t.texto_cliente.strip(" .,;:!¡\n") == nombre and primero in _plano(texto)
+    )
     anuncia = venta.dice_que_arma(texto) or venta.anuncia_qr(texto)
     if not (anuncia or venta.cantidad_dicha(t.texto_cliente) or dio_nombre):
         return None
@@ -1353,8 +1490,10 @@ def _con_cierre(
     charla: list[dict[str, str]] | None = None,
 ) -> str:
     """Invita al siguiente paso cuando toca: no a quien reclama, ya pagó o acaba de oír lo mismo."""
-    if (t.en_revision and not venta.quiere_otra(t.texto_cliente)) or not venta.toca_vender(
-        t.texto_cliente
+    if (
+        (t.en_revision and not venta.quiere_otra(t.texto_cliente))
+        or not venta.toca_vender(t.texto_cliente)
+        or (venta.dice_que_no(t.texto_cliente) and not (t.carrito or t.pendiente))
     ):
         # Caso real: «ya le transferí» → «¿Cuántas va a querer?», siete veces.
         sobra = venta.pide_cantidad(texto)
@@ -1365,14 +1504,16 @@ def _con_cierre(
         return venta.sin_ultima_pregunta(texto) or texto if sobra else texto
     if venta.es_delicado(t.texto_cliente):
         return texto
+    if guiones.que_duda(t.texto_cliente) == "confianza":
+        return texto  # no confía: cobrarle otra vez lo espanta
     if not _en_venta(t) or t.resumen_nuevo or t.pasar_a_persona or _DE_GESTION & set(t.usadas):
         return texto
     pregunta = venta.pregunta_final(texto)
     qr_a_la_vista = (qr_a_la_vista or t.qr_empujado) and bool(t.pedidos_abiertos)
     por_pagar = bool(t.pedidos_abiertos) and not t.carrito
-    falta_nombre = bool(datos[0]) and not datos[1] and not t.pedidos_abiertos and not t.carrito
+    sin_armar = bool(datos[0]) and not t.pedidos_abiertos and not t.carrito
     ya_dijo = venta.cantidad_dicha(t.texto_cliente) or venta.acepta_una(t.texto_cliente, ultimo)
-    if falta_nombre and ya_dijo and venta.pide_cantidad(texto):
+    if sin_armar and ya_dijo and venta.pide_cantidad(texto):
         texto = venta.sin_ultima_pregunta(texto)  # acaba de decir cuántas
     elif (qr_a_la_vista and venta.ofrecio_qr(texto)) or (
         por_pagar
@@ -1389,7 +1530,7 @@ def _con_cierre(
         # Se lo preguntó en el mensaje anterior: se le invita con otra idea, no con la misma.
         otra = _otra_invitacion(t, trato, charla or [], turno)
         return f"{venta.sin_ultima_pregunta(texto)}\n\n{otra}".strip() or texto
-    elif not (por_pagar or falta_nombre or t.carrito) and venta.pregunta_repetida(
+    elif not (por_pagar or sin_armar or t.carrito) and venta.pregunta_repetida(
         pregunta, charla or []
     ):
         texto = venta.sin_ultima_pregunta(texto)
@@ -1407,7 +1548,7 @@ def _con_cierre(
     previo = _plano(ultimo)
     if texto and por_pagar and re.search(r"pendiente de pago|comprobante", previo):
         return texto  # se lo acaba de decir: insistir en cada mensaje es no escuchar
-    if not por_pagar and not t.carrito and not falta_nombre and venta.pide_cantidad(ultimo):
+    if not por_pagar and not t.carrito and not sin_armar and venta.pide_cantidad(ultimo):
         return f"{texto}\n\n{_otra_invitacion(t, trato, charla or [], turno)}".strip()
     if t.carrito and t.resumen_previo:
         siguiente = "¿Confirma el pedido?" if trato == "usted" else "¿Confirmas el pedido?"
@@ -1420,8 +1561,8 @@ def _con_cierre(
             f"{su} pedido {p['codigo']} por {vistas.bs(p['total_bs'])} sigue pendiente de pago. "
             f"¿{le.capitalize()} paso el QR para pagarlo ahora?"
         )
-    elif falta_nombre:
-        siguiente = venta.pedir_nombre(trato)
+    elif sin_armar:
+        siguiente = guiones.retomar(datos[0], usted=trato == "usted")
     else:
         siguiente = venta.cierre(trato, turno)
         if not _nombre_venta(t).split(" ")[0].endswith("a"):
@@ -1463,6 +1604,7 @@ async def turno_con_herramientas(
     texto_pago: bool = False,
     button_reply_id: str | None = None,
     has_location: bool = False,
+    nombre_perfil: str | None = None,
 ) -> dict[str, Any]:
     """Atiende un mensaje de texto, audio transcrito o foto.
 
@@ -1521,6 +1663,7 @@ async def turno_con_herramientas(
         )[0],
         foto=foto,
         extractor=extractor,
+        nombre_perfil=guiones.nombre_de_perfil(nombre_perfil),
         # Un reclamo con groserías es un reclamo: se atiende.
         fuera_de_tema=peso_del_texto(user_input) if venta.toca_vender(user_input) else 0,
     )
@@ -1626,10 +1769,13 @@ async def turno_con_herramientas(
                 }
             )
     anterior = next((m["content"] for m in reversed(transcript) if m["role"] == "assistant"), "")
+    pide_persona = venta.acepta_hablar_con_persona(user_input, anterior)
     cobro = await _atender_reclamo(t, settings.agent_trato, anterior)
     cobro = cobro or await _ayudar_a_pagar(t, transcript, settings.agent_trato)
     cobro = cobro or _responder_fiado(t, transcript, settings.agent_trato, anterior)
     cobro = cobro or await _cobrar(t, transcript, settings.agent_trato)
+    dialogo = [*transcript, {"role": "user", "content": user_input}]
+    cobro = cobro or await _comprar_de_una(t, transcript, dialogo, settings.agent_trato)
     if not cobro and venta.pregunta_si_es_persona(user_input) and not t.foto:
         tienda = f" de {t.nombre_tienda}" if t.nombre_tienda else ""
         cobro = (
@@ -1655,8 +1801,13 @@ async def turno_con_herramientas(
         ultimo = next((m["content"] for m in reversed(transcript) if m["role"] == "assistant"), "")
         if venta.solo_asiente(user_input, ultimo):
             cobro = venta.espera_el_comprobante(settings.agent_trato)
+    botones_fijos: list[str] = []
+    if not cobro:
+        cobro, botones_fijos = await _resolver_duda(t, transcript, settings.agent_trato)
     mostrado = "" if cobro else await _mostrar_tema(t, transcript)
     apertura = "" if cobro or mostrado else await _abrir_venta(t, transcript)
+    if apertura:
+        cobro = await _apertura_fija(t, settings.agent_trato)
     if mostrado or apertura:
         sistema.append({"type": "text", "text": mostrado or apertura})
     mensajes = _mensajes(transcript, ultimo_mensaje)
@@ -1664,7 +1815,7 @@ async def turno_con_herramientas(
 
     # Pedir una persona de forma explícita no depende de que el modelo se acuerde de la herramienta.
     texto = cobro
-    if PERSON_RE.search(normalize(user_input)):
+    if PERSON_RE.search(normalize(user_input)) or pide_persona:
         resumen = f"El cliente pide una persona: «{user_input.strip()[:300]}»"
         await ejecutar(t, "pasar_a_persona", {"resumen": resumen})
         if t.pasar_a_persona:  # si el ARM no respondió, sigue el modelo (que no avisa a nadie)
@@ -1681,7 +1832,6 @@ async def turno_con_herramientas(
     if not forzado:
         crudo = await _conversar_o_cerrar(gateway, t, sistema, mensajes)
         texto, t.botones = sacar_opciones(crudo)
-    dialogo = [*transcript, {"role": "user", "content": user_input}]
     if not forzado and (cierre := await _cerrar_de_una(t, texto, dialogo, settings.agent_trato)):
         texto, forzado = cierre, True
     problemas = (
@@ -1742,6 +1892,8 @@ async def turno_con_herramientas(
         # Igual si el código ya armó fichas o listas correctas: van solas, una vez cada una.
         t.vistas = list(dict.fromkeys(t.vistas))
         texto, t.botones = ("" if t.vistas else RESPALDO), []
+        if not t.vistas and _en_venta(t) and "?" not in user_input and not t.foto:
+            texto = "Entendido 😊"  # no preguntó nada: el cierre lo lleva al siguiente paso
         if mostrado and not t.vistas:  # las fotos ya contestan: no se dice «no pude revisar»
             texto = "Así es, en la imagen se ve paso a paso 😊"
     digital = bool(_en_venta(t))
@@ -1757,6 +1909,10 @@ async def turno_con_herramientas(
         texto = await _cumplir_qr(t, texto)
     if apertura and not forzado and not t.resumen_nuevo and "navidad" in _plano(_nombre_venta(t)):
         texto = venta.con_emocion(texto, settings.agent_trato, base["turn_count"])
+        if not usado_respaldo and not t.pedidos_abiertos:
+            # Entre las 40 preguntas que inventaba, ninguna llevaba tan directo a comprar.
+            le = "le" if settings.agent_trato == "usted" else "te"
+            texto = f"{venta.sin_ultima_pregunta(texto)}\n\n¿Cuántas {le} preparo?"
     texto = _con_pregunta_fija(texto, t)
     texto = re.sub(r"\*\*(.+?)\*\*", r"*\1*", texto).replace("###", "").strip()
     if not forzado and not usado_respaldo and not transcript:
@@ -1779,13 +1935,23 @@ async def turno_con_herramientas(
             ),
             charla=transcript,
         )
-    if digital and not t.resumen_nuevo:
-        texto = venta.con_nombre_claro(texto, settings.agent_trato)
+    if digital and not t.resumen_nuevo and not forzado:
+        cuantas = venta.datos_del_pedido(dialogo)[0]
+        usted = settings.agent_trato == "usted"
+        siguiente = (
+            ""
+            if t.pedidos_abiertos or t.pedido_creado or t.carrito
+            else guiones.retomar(cuantas, usted=usted)
+            if cuantas
+            else f"¿Cuántas {'le' if usted else 'te'} preparo?"
+        )
+        texto = venta.sin_pedir_nombre(texto, siguiente) or texto
     elegir = digital and " o " in venta.pregunta_final(texto)  # «¿esto o lo otro?» no es sí/no
     if not t.botones and not t.resumen_nuevo and not elegir and _PREGUNTA_SI_NO.search(texto):
         t.botones = ["Sí", "No"]
     if digital:
         t.botones = [] if t.resumen_nuevo else venta.botones(texto, t.botones)
+        t.botones = botones_fijos or t.botones
 
     if t.carrito is not None:
         t.carrito["resumen_mostrado"] = bool(t.resumen_nuevo) or t.resumen_previo

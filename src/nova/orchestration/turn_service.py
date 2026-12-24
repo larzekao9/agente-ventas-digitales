@@ -506,7 +506,8 @@ async def process_conversation_turn(
             cust_db_id = int(str(conv_row["customer_id"]))
             resolved_chat_id = str(conv_row["external_conversation_id"])
             await cur.execute(
-                "SELECT phone_number, business_scoped_user_id FROM customers WHERE id = %s",
+                "SELECT phone_number, business_scoped_user_id, display_name FROM customers "
+                "WHERE id = %s",
                 (cust_db_id,),
             )
             cust_row = await cur.fetchone()
@@ -746,6 +747,7 @@ async def process_conversation_turn(
                                     extractor=extractor,
                                     button_reply_id=btn_id,
                                     has_location=has_loc,
+                                    nombre_perfil=str((cust_row or {}).get("display_name") or ""),
                                 )
                                 ultimo_err = None
                                 break

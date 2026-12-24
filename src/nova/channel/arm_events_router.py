@@ -8,12 +8,14 @@ ventana de 24 h y la plantilla de respaldo) y enviarlo en segundo plano. Respond
 
 import json
 import re
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel, ValidationError
 
+from nova.agente import guiones, venta
 from nova.arm.cache import forget_tenant_cache
 from nova.channel import repository
 from nova.channel.aviso_arm import avisar_en_segundo_plano, leer_aviso_sin_riesgo
@@ -21,7 +23,7 @@ from nova.channel.dispatcher import dispatch_outbox_batch
 from nova.channel.kapso_adapter import KapsoAdapter
 from nova.channel.tenants import settings_for_tenant
 from nova.config import get_settings, omitir_simulados
-from nova.execution.choices import interactive_payload
+from nova.execution.choices import SAY_PREFIX, interactive_payload
 from nova.execution.commerce_flow import normalize
 from nova.infra.db import get_db_connection
 from nova.memory.store import record_arm_notice
@@ -325,6 +327,83 @@ def _avisar_bandeja(event: "ArmEvent", conversation_id: int, datos: dict[str, An
     )
 
 
+HASTA_NAVIDAD = datetime(2026, 12, 26, 4, 0, tzinfo=UTC)  # el 25 a la medianoche en Bolivia
+
+
+async def ofrecer_otra(
+    conn: repository.AsyncConn,
+    *,
+    tenant_id: str,
+    conversation_id: int,
+    codigo: str,
+    arm: Any,
+    ahora: datetime,
+) -> int | None:
+    """Con todos sus accesos ya enviados, una sola vez por chat: ¿a quién más quiere sorprender?"""
+    if ahora >= HASTA_NAVIDAD:
+        return None  # el texto habla de esta Navidad
+    async with conn.cursor() as cur:
+        await cur.execute(
+            """
+            SELECT count(*) AS todos, count(*) FILTER (WHERE o.status = 'sent') AS salieron,
+                   bool_and(c.status = 'open') AS del_agente
+            FROM outbox_messages o JOIN conversations c ON c.id = o.conversation_id
+            WHERE o.tenant_id = %s AND o.conversation_id = %s AND o.delivery_mode = 'entrega'
+              AND o.payload_json->>'pedido_codigo' = %s
+            """,
+            (tenant_id, conversation_id, codigo),
+        )
+        fila = await cur.fetchone()
+    if not fila or not fila["todos"] or fila["salieron"] != fila["todos"]:
+        return None
+    if not fila["del_agente"]:
+        return None
+    productos = await arm.search_catalog(tenant_id=tenant_id, query=None)
+    if len(productos) != 1 or "navidad" not in productos[0].nombre.lower():
+        return None
+    trato = (await arm.get_business_info(tenant_id=tenant_id)).trato
+    texto = guiones.otra_mas(float(productos[0].precio_bs), usted=trato != "tu")
+    return await repository.enqueue_outbox_message(
+        conn,
+        tenant_id=tenant_id,
+        conversation_db_id=conversation_id,
+        idempotency_key=f"otra:{conversation_id}",
+        delivery_mode="buttons",
+        payload={
+            "text": texto,
+            "body_text": texto,
+            "aviso": "seguimiento",  # si el cliente escribe antes de que salga, ya no se manda
+            "buttons": [{"id": f"{SAY_PREFIX}{b}", "title": b} for b in venta.CANTIDADES],
+        },
+    )
+
+
+async def _entregar_y_ofrecer(tenant_id: str, conversation_id: int, codigo: str) -> None:
+    from nova.orchestration.turn_service import build_default_arm  # evita import circular
+
+    await _send_pending(tenant_id)
+    settings = get_settings()
+    arm = build_default_arm(settings, tenant_id)
+    if arm is None or not settings.kapso_api_key.get_secret_value():
+        return
+    try:
+        async with get_db_connection(settings, register_pgvector=False) as conn:
+            nuevo = await ofrecer_otra(
+                conn,
+                tenant_id=tenant_id,
+                conversation_id=conversation_id,
+                codigo=codigo,
+                arm=arm,
+                ahora=datetime.now(UTC),
+            )
+            await conn.commit()
+    except Exception as exc:  # noqa: BLE001 - ya tiene lo suyo: ofrecerle otra es un extra
+        logger.warning("otra_mas_no_salio", error=str(exc)[:200])
+        return
+    if nuevo is not None:
+        await _send_pending(tenant_id)
+
+
 async def _send_pending(tenant_id: str) -> None:
     settings = get_settings()
     if not settings.kapso_api_key.get_secret_value():
@@ -529,7 +608,12 @@ async def receive_arm_event(request: Request, background: BackgroundTasks) -> di
         aviso = await _preparar_aviso_bandeja(conn, known, conversation_id)
 
     _avisar_bandeja(known, conversation_id, aviso)
-    background.add_task(_send_pending, known.tenantId)
+    if known.tipo == "pago_aprobado" and known.pedidoCodigo:
+        background.add_task(
+            _entregar_y_ofrecer, known.tenantId, conversation_id, known.pedidoCodigo
+        )
+    else:
+        background.add_task(_send_pending, known.tenantId)
     return {"status": "queued", "delivery_id": known.id, "outbox_id": outbox_id}
 
 

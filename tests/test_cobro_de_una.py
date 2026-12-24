@@ -81,14 +81,13 @@ async def test_quien_ya_estaba_dando_vueltas_sale_con_la_ultima_cantidad() -> No
     cobrado(out, arm, 1, "Lucia Prueba")
 
 
-async def test_si_falta_el_nombre_se_pide_y_no_se_dice_que_se_arma() -> None:
-    arm = ArmConQr()
-    falso = texto("¡Genial! Armando su pedido de 2 tarjetas...\n\n¿Cuántas quiere?")
-    out = await turno(Claude(falso, falso), arm, "2", transcript=charla("Hola", "¿Cuántas quiere?"))
-    assert not arm.creados
-    assert "rmando" not in out["reply_text"]
-    assert out["reply_text"].endswith(venta.pedir_nombre("usted"))
-    assert out["reply_text"].count("?") == 1
+async def test_el_nombre_ya_no_se_pregunta_se_cobra_de_una_y_sin_la_ia() -> None:
+    # 6 de 16 clientes reales se quedaron en la pregunta del nombre (24-dic).
+    arm, claude = ArmConQr(), Claude()
+    out = await turno(claude, arm, "2", transcript=charla("Hola", "¿Cuántas quiere?"))
+    assert claude.vueltas == 0
+    cobrado(out, arm, 2, "")
+    assert "nombre?" not in out["reply_text"]
 
 
 async def test_una_cantidad_que_puso_el_modelo_pide_confirmar() -> None:

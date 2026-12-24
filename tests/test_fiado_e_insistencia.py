@@ -66,11 +66,11 @@ async def test_con_pedido_sin_pagar_ofrece_el_qr() -> None:
     assert out["reply_text"].endswith("¿Le paso el QR del pedido P-0002?")
 
 
-async def test_si_ya_dijo_cuantas_pide_el_nombre() -> None:
+async def test_si_ya_dijo_cuantas_ofrece_guardarlas() -> None:
     antes = [*SALUDO, {"role": "user", "content": "quiero 2"}]
     antes.append({"role": "assistant", "content": "¡Buenísimo! ¿A nombre de quién va el pedido?"})
     out = await turno(Claude(), ArmDigital(), "me fía?", transcript=antes)
-    assert out["reply_text"].endswith(venta.pedir_nombre("usted"))
+    assert out["reply_text"].endswith("¿Le dejo las 2?")
 
 
 @pytest.mark.parametrize(
@@ -172,13 +172,13 @@ def test_si_ya_dijo_para_quien_no_se_le_vuelve_a_preguntar() -> None:
 async def test_fieme_dos_ya_dice_cuantas(dicho: str, cuantas: int) -> None:
     out = await turno(Claude(), ArmDigital(), dicho, transcript=SALUDO)
     assert venta.cantidad_dicha(dicho) == cuantas
-    assert out["reply_text"].endswith(venta.pedir_nombre("usted"))
+    assert out["reply_text"].endswith("¿Le dejo una guardada?" if cuantas == 1 else "las 2?")
 
 
 async def test_quiero_una_no_recibe_otra_vez_que_cantidad() -> None:
-    claude = Claude(texto("¡Qué lindo!\n\n¿Qué cantidad quiere?"))
-    out = await turno(claude, ArmDigital(), "Hola quiero 1", transcript=SALUDO)
-    assert out["reply_text"].endswith(venta.pedir_nombre("usted"))
+    claude, arm = Claude(texto("¡Qué lindo!\n\n¿Qué cantidad quiere?")), ArmDigital()
+    out = await turno(claude, arm, "Hola quiero 1", transcript=SALUDO)
+    assert "cantidad" not in out["reply_text"] and arm.creados[0]["items"] == [("tarjeta", 1)]
 
 
 async def test_si_a_una_y_nombre_cierran_el_pedido() -> None:
@@ -228,19 +228,19 @@ async def test_sin_decir_cuantas_no_se_le_pide_el_nombre_dos_veces() -> None:
     assert "nombre" not in out["reply_text"] and out["reply_text"].endswith("?")
 
 
-async def test_el_nombre_se_pide_diciendo_que_no_va_en_la_tarjeta() -> None:
+async def test_si_la_ia_pide_el_nombre_se_cambia_por_el_siguiente_paso() -> None:
     # Caso real (23 dic): por esa aclaración, el cliente dio el nombre de su hermana.
     engaña = "¡Listo! 1 tarjeta para tu hermana 💕\n\n¿Con qué nombre va el pedido? (Así queda "
     engaña += "registrado para quien la va a recibir.)"
-    out = await turno(Claude(texto(engaña)), ArmDigital(), "Quiero 1", transcript=SALUDO)
+    out = await turno(Claude(texto(engaña)), ArmDigital(), "me gusta", transcript=SALUDO)
     assert "recibir" not in out["reply_text"] and "¡Listo!" in out["reply_text"]
-    assert out["reply_text"].endswith(venta.pedir_nombre("usted"))
-    assert out["reply_text"].count("?") == 1 and out["reply_buttons"] == []
+    assert "nombre" not in out["reply_text"] and out["reply_text"].count("?") == 1
 
 
-@pytest.mark.parametrize("trato", ["usted", "tu"])
-def test_la_pregunta_fija_del_nombre_se_entiende_y_el_pedido_se_cierra(trato: str) -> None:
+@pytest.mark.parametrize("pregunta", ["¿Cuál es su nombre?", "¿Cuál es tu nombre?"])
+def test_quien_quedo_en_la_pregunta_vieja_del_nombre_igual_cierra(pregunta: str) -> None:
+    # Los chats que ya estaban abiertos al publicar este cambio.
     dichos = [*SALUDO, {"role": "user", "content": "Quiero 1"}]
-    dichos.append({"role": "assistant", "content": venta.pedir_nombre(trato)})
+    dichos.append({"role": "assistant", "content": pregunta + "\n_Es solo para el pedido._"})
     dichos.append({"role": "user", "content": "Miguel"})
     assert venta.datos_del_pedido(dichos) == (1, "Miguel")

@@ -463,11 +463,20 @@ def solo_pide_info(texto_cliente: str) -> bool:
 def dice_que_no(texto_cliente: str) -> bool:
     return bool(_SE_BAJA.search(plano(texto_cliente))) or bool(
         re.search(
-            r"\bno,? gracias\b|\bno (lo |la |las )?(quiero|deseo)\b|\bno me interesa\b|"
-            r"^\W*(no|nada|ningun[oa])\b\W*$",
+            r"\bno,? gracias\b|\bno (lo |la |las )?(quiero|deseo)\b|\bno me (interesa|gusta)\b|"
+            r"^\W*(no|nada|ningun[oa])\b\W*((mas|muchas)?\W*gracias\W*)?$",
             plano(texto_cliente),
         )
     )
+
+
+def acepta_hablar_con_persona(texto_cliente: str, ultimo_mensaje: str) -> bool:
+    """«¿La pongo en contacto con una persona?» → «Sí»: hay que avisarle a esa persona."""
+    pregunta = pregunta_final(ultimo_mensaje)
+    ofrecio = re.search(r"\bpersona del equipo\b", plano(ultimo_mensaje)) and re.search(
+        r"\b(persona|contact\w*|comuni\w*|avis\w*|hablar)\b", pregunta
+    )
+    return bool(ofrecio) and acepta(texto_cliente)
 
 
 def pregunta_si_es_persona(texto_cliente: str) -> bool:
@@ -488,8 +497,8 @@ def rechaza_comprar(texto_cliente: str) -> bool:
         len(p) <= 70
         and bool(
             re.search(
-                r"\bno,? gracias\b|\bno (lo |la |las )?(quiero|deseo)\b|\bno me interesa\b|"
-                r"^\W*ningun[oa]\W*$",
+                r"\b(no|nada),? gracias\b|\bno (lo |la |las )?(quiero|deseo)\b|"
+                r"\bno me (interesa|gusta)\b|^\W*ningun[oa]\W*$",
                 p,
             )
         )
@@ -768,7 +777,7 @@ def pregunta_repetida(pregunta: str, charla: list[dict[str, str]]) -> bool:
 _OFRECE_MIRAR = re.compile(
     r"\b(quier\w*|quer\w*|gustaria|desea\w*) (ver|conocer|mirar)\b|\bque (te|le) gustaria\b|"
     r"\bque (te|le) interesa\b|\bque (necesita|buscaba|busca)s?\b|"
-    r"\bque (anda\w*|esta\w*) buscando\b|\bbusca\w* algo\b"
+    r"\bque (anda\w*|esta\w*) buscando\b|\bbusca\w* algo\b|\bque productos?\b|\ben mente\b"
 )
 
 
@@ -810,28 +819,14 @@ def sin_pregunta_floja(texto: str) -> str:
     return sin_ultima_pregunta(texto) if pregunta_floja(pregunta_final(texto)) else texto
 
 
-PIDE_NOMBRE = "¿Cuál es su nombre?"
-_SOLO_ES_DEL_PEDIDO = {
-    "usted": "_Es solo para registrar el pedido. En la tarjeta usted escribe lo que quiera._",
-    "tu": "_Es solo para registrar el pedido. En la tarjeta tú escribes lo que quieras._",
-}
-
-
-def pedir_nombre(trato: str) -> str:
-    """Siempre igual y con su para qué. Caso real: «así queda registrado para quien la va a
-    recibir» → el cliente dio el nombre de su hermana."""
-    pregunta = PIDE_NOMBRE if trato == "usted" else "¿Cuál es tu nombre?"
-    return f"{pregunta}\n{_SOLO_ES_DEL_PEDIDO[trato]}"
-
-
-def con_nombre_claro(texto: str, trato: str) -> str:
-    """La pregunta del nombre la escribe el código, con lo que el modelo le haya agregado fuera."""
+def sin_pedir_nombre(texto: str, siguiente: str) -> str:
+    """El nombre ya no se pregunta (6 de 16 clientes se quedaron ahí): va el siguiente paso."""
     if not pide_nombre(texto):
         return texto
     antes = texto.rpartition(_PREGUNTA.findall(texto)[-1])[0]
     # Lo que explicaba el nombre junto a la pregunta también se va: puede decir algo falso.
     antes = "\n".join(x for x in antes.split("\n") if not re.search(r"\bnombre\b", plano(x)))
-    return f"{antes.rstrip(' •¿')}\n\n{pedir_nombre(trato)}".strip()
+    return f"{antes.rstrip(' •¿')}\n\n{siguiente}".strip()
 
 
 def pide_cantidad(texto: str) -> bool:
@@ -900,7 +895,8 @@ def parece_nombre(texto_cliente: str) -> bool:
 
 
 _ACEPTA = re.compile(
-    r"^\W*((si|claro|dale|ya|ok|okey|bueno|por favor|porfa|porfavor|una|esta bien)\b\W*){1,4}$"
+    r"^\W*((si|claro|dale|ya|ok|okey|bueno|por favor|porfa|porfavor|una|esta bien|"
+    r"guard[ae](me)?l[ao]s?)\b\W*){1,4}$"
 )
 
 
@@ -912,7 +908,10 @@ def acepta(texto_cliente: str) -> bool:
 def acepta_una(texto_cliente: str, ultimo_mensaje: str) -> bool:
     """«¿Le preparo una?» → «Sí»: quiere una."""
     return bool(
-        re.search(r"\b(preparo|dejo|empezamos con) una\b", pregunta_final(ultimo_mensaje))
+        re.search(
+            r"\b(preparo|dejo|empezamos con) una\b|\balguien mas a quien\b",
+            pregunta_final(ultimo_mensaje),
+        )
         and acepta(texto_cliente)
     )
 

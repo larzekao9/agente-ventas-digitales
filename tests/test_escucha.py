@@ -121,7 +121,7 @@ async def test_no_pregunta_cuantas_dos_mensajes_seguidos_pero_invita_con_otra_id
     out = await turno(
         Claude(texto("Sí, le llega por aquí.")),
         ArmConTemas(),
-        "es seguro?",
+        "me llega por aquí?",
         transcript=charla("Cuesta Bs 20,00. ¿Cuántas le preparo?"),
     )
     assert out["reply_text"].startswith("Sí, le llega por aquí.\n\n¿")
@@ -133,11 +133,11 @@ async def test_no_repite_la_misma_frase_bonita() -> None:
     out = await turno(
         Claude(texto(f"¡Perfecto! {frase}\n\n¿A nombre de quién va el pedido?")),
         ArmConTemas(),
-        "4",
+        "qué bonito",
         transcript=charla(f"¡Qué lindo! {frase}\n\n¿Cuántas quiere?"),
     )
-    assert "abrazo" not in out["reply_text"]
-    assert out["reply_text"].endswith(venta.pedir_nombre("usted"))
+    assert "abrazo" not in out["reply_text"] and "nombre" not in out["reply_text"]
+    assert out["reply_text"].endswith("?")
 
 
 async def test_si_copia_su_mensaje_anterior_se_le_pide_otro() -> None:

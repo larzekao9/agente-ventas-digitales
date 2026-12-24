@@ -16,7 +16,7 @@ from typing import Any
 
 import structlog
 
-from nova.agente import catalogo, venta, vistas
+from nova.agente import catalogo, guiones, venta, vistas
 from nova.arm.client import ArmApiError, ArmUnavailableError, OrderSystem
 from nova.execution.arm_tools import tool_registrar_comprobante
 from nova.execution.commerce_flow import normalize
@@ -164,9 +164,9 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "armar_pedido",
         "description": (
-            "Arma el pedido digital. Si el cliente ya dijo cuántas y su nombre, el sistema lo CREA "
-            "y le manda el QR en esta misma respuesta; si no, devuelve el RESUMEN para confirmar. "
-            "Pide solo productos, cantidades y nombre. Reemplaza el carrito anterior."
+            "Arma el pedido digital. Si el cliente ya dijo cuántas, el sistema lo CREA y le manda "
+            "el QR en esta misma respuesta; si no, devuelve el RESUMEN para confirmar. "
+            "Nunca le preguntes el nombre: el sistema usa el suyo. Reemplaza el carrito anterior."
         ),
         "input_schema": {
             "type": "object",
@@ -175,13 +175,13 @@ TOOLS: list[dict[str, Any]] = [
                 "nombre": {
                     "type": "string",
                     "description": (
-                        "A nombre de quién va el pedido, tal como lo dijo el cliente (o el de su "
-                        "memoria). Nunca lo inventes ni uses otro."
+                        "Solo si el cliente dijo por su cuenta a nombre de quién va el pedido. No "
+                        "lo preguntes ni lo inventes."
                     ),
                 },
                 "reemplaza_pedido": {"type": "string"},
             },
-            "required": ["items", "nombre"],
+            "required": ["items"],
         },
     },
     {
@@ -382,6 +382,7 @@ class Turno:
     comprobante_registrado: bool = False
     comprobante_error: str = ""
     inyeccion_en_foto: bool = False
+    nombre_perfil: str = ""  # el de su WhatsApp: con ese se registra el pedido
     qr_empujado: bool = False  # el QR del pedido va en esta respuesta sin que lo pidiera
 
     def _paso(self, nombre: str) -> str:
@@ -614,17 +615,30 @@ _NO_NOMBRE_PROPIO = {"mi", "mis", "su", "sus", "tu", "tus", "la", "el", "para"}
 
 
 def _listo_para_cobrar(t: Turno, items: list[tuple[str, int]], nombre: str) -> bool:
-    """El cliente ya dijo cuántas y a nombre de quién: se crea el pedido y se cobra de una vez.
+    """El cliente ya dijo cuántas: se crea el pedido y se cobra de una vez.
 
     Pagar es su confirmación, y sin pagar todavía se puede cambiar. Si la cantidad la puso el modelo
     o el nombre es dudoso («su mamá»), se le muestra antes el resumen.
     """
     if not hasattr(t.arm, "product_media") or len(items) != 1:
         return False
-    if normalize(nombre).split()[0] in _NO_NOMBRE_PROPIO:
+    if nombre and normalize(nombre).split()[0] in _NO_NOMBRE_PROPIO:
         return False
     dichas = [n for x in t.charla_cliente.splitlines() if (n := venta.cantidad_dicha(x))]
     return items[0][1] in (dichas[-1] if dichas else 0, t.cantidad_dicha)
+
+
+async def _como_pagar(t: Turno, info: Any) -> str:
+    """Los pasos para pagar y, junto al QR, por qué puede confiar."""
+    confianza = ""
+    if info.qr is not None and hasattr(t.arm, "product_media"):
+        confianza = guiones.junto_al_qr(
+            guiones.titular_del_qr(info.metodosPago),
+            str(info.nombre or ""),
+            devuelve=await guiones.devuelve_si_no_se_uso(t.arm, t.tenant_id),
+            usted=getattr(info, "trato", "usted") != "tu",
+        )
+    return vistas.formas_de_pago(info.metodosPago, con_qr=info.qr is not None, confianza=confianza)
 
 
 async def _crear_pedido(t: Turno) -> dict[str, Any]:
@@ -664,7 +678,7 @@ async def _crear_pedido(t: Turno) -> dict[str, Any]:
     except (ArmApiError, ArmUnavailableError):
         info = None
     if info is not None:
-        bloque += "\n\n" + vistas.formas_de_pago(info.metodosPago, con_qr=info.qr is not None)
+        bloque += "\n\n" + await _como_pagar(t, info)
         if info.qr is not None:
             t.imagen = {"image_base64": info.qr.base64, "mime_type": info.qr.mime}
     t.vistas.append(bloque)
@@ -837,8 +851,9 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         items = _items(e.get("items"))
         if not items:
             return {"error": "Faltan productos."}
-        nombre_cliente = _nombre_dicho(t, str(e.get("nombre") or ""))
-        if not nombre_cliente:
+        nombre_cliente = _nombre_dicho(t, str(e.get("nombre") or "")) or t.nombre_perfil
+        # En digital el nombre no hace falta para entregar: no se frena la venta por eso.
+        if not nombre_cliente and not hasattr(t.arm, "product_media"):
             return {
                 "error": (
                     "Falta el nombre del cliente. Pregúntaselo («¿Cuál es su nombre?»): es solo "
@@ -1002,7 +1017,7 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         info = await t.arm.get_business_info(tenant_id=t.tenant_id)
         if info.qr is not None:
             t.imagen = {"image_base64": info.qr.base64, "mime_type": info.qr.mime}
-        pago = vistas.formas_de_pago(info.metodosPago, con_qr=info.qr is not None)
+        pago = await _como_pagar(t, info)
         if not any(pago in v for v in t.vistas):  # el pedido recién creado ya lo trae
             t.vistas.append(pago)
         t.vista_fija = True  # el bloque ya dice cómo pagar: el modelo no lo repite

@@ -114,9 +114,8 @@ def test_lo_que_falta_se_pregunta_y_se_entiende_la_respuesta() -> None:
     lead = Lead("caliente", "", "a_medias")
     charla = dijo("Quiero 3")
     texto, opciones = redactar(lead, transcript=charla, producto=TARJETA, trato="usted")
-    assert opciones == []
-    seguido = [*charla, {"role": "assistant", "content": texto}, *dijo("Lucia Prueba")]
-    assert venta.datos_del_pedido(seguido) == (3, "Lucia Prueba")
+    assert texto.endswith("¿Le preparo las 3?") and "nombre" not in texto
+    assert [venta.cantidad_dicha(o) for o in opciones] == [3]
     lead = Lead("tibio", "")
     texto, opciones = redactar(lead, transcript=dijo("info"), producto=TARJETA, trato="usted")
     assert "Bs 20,00" in texto and [venta.cantidad_dicha(o) for o in opciones] == [1, 2, 3]

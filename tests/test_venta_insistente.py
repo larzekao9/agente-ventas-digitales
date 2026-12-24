@@ -43,7 +43,7 @@ class ArmDigital(Arm):
 async def test_el_primer_hola_ya_lleva_el_video_el_precio_y_la_cantidad() -> None:
     out = await turno(Claude(texto("¡Hola! Es una tarjeta que se abre.")), ArmDigital(), "Hola")
     assert out["outbound_image"]["video_url"] == VIDEO
-    assert "Bs 20,00" in out["reply_text"]
+    assert "*Bs 20*" in out["reply_text"]
     assert "?" in out["reply_text"]
     assert out["reply_buttons"] == venta.CANTIDADES
 
@@ -152,7 +152,7 @@ async def test_nunca_pide_cantidad_y_nombre_juntos() -> None:
     out = await turno(
         Claude(texto("¡Perfecto! ¿Cuántas quiere y a nombre de quién va?")),
         ArmDigital(),
-        "Quiero pagar",
+        "me gusta, la quiero comprar",
         transcript=SALUDO,
     )
     assert out["reply_text"] == "¡Perfecto! ¿Cuántas quiere?"
@@ -214,7 +214,9 @@ def test_los_pasos_salen_en_orden() -> None:
 
 async def test_el_primer_mensaje_toca_el_corazon_aunque_el_modelo_no_lo_haga() -> None:
     out = await turno(
-        Claude(texto("¡Hola de nuevo!\n\n¿Quiere otra tarjeta?")), ArmDigital(), "Hola"
+        Claude(texto("¡Hola de nuevo!\n\n¿Quiere otra tarjeta?")),
+        ArmDigital(),
+        "Hola, ¿qué venden?",
     )
     assert "❤️" in out["reply_text"] and "Bs 20,00" in out["reply_text"]
     assert out["reply_text"].index("¡Hola") < out["reply_text"].index("❤️")

@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import structlog
 
-from nova.agente import venta
+from nova.agente import guiones, venta
 from nova.agente.herramientas import codigos_en_revision, pedidos_abiertos
 from nova.agente.vistas import bs
 from nova.channel import repository
@@ -197,7 +197,7 @@ def redactar(
     if lead.etapa == "a_medias":
         hola = f"{hola} Retomamos {su} pedido, que quedó a un paso."
         if cantidad:
-            return f"{hola}\n\n{venta.pedir_nombre('usted' if usted else 'tu')}", []
+            return f"{hola}\n\n{guiones.retomar(cantidad, usted=usted)}", [f"Quiero {cantidad}"]
         return f"{hola}\n\n¿Cuántas {le} preparo?", cuantas
     if producto is None:
         return f"{hola} ¿{le.capitalize()} quedó alguna duda? Con gusto {le} ayudo.", []

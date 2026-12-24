@@ -246,11 +246,13 @@ def pedido_creado(
     return "\n".join(filas)
 
 
-def formas_de_pago(metodos: Iterable[Any], *, con_qr: bool) -> str:
+def formas_de_pago(metodos: Iterable[Any], *, con_qr: bool, confianza: str = "") -> str:
     """Los pasos para pagar, uno por línea."""
     filas = ["💳 *CÓMO PAGAR*", ""]
-    filas.extend(f"• *{m.nombre}*: {m.detalle}" for m in metodos)
-    filas.append("")
+    # Con la garantía al pie, el titular del QR ya sale ahí: no se dice dos veces.
+    otros = [m for m in metodos if not (confianza and str(getattr(m, "tipo", "")) == "qr")]
+    if otros:
+        filas.extend([*(f"• *{m.nombre}*: {m.detalle}" for m in otros), ""])
     pasos = ["Mándeme aquí la foto del comprobante"]
     if con_qr:
         # Casi todos lo reciben en el mismo celular con el que pagan: no hay con qué escanearlo.
@@ -264,4 +266,6 @@ def formas_de_pago(metodos: Iterable[Any], *, con_qr: bool) -> str:
         pasos = ["Pague el total exacto de su pedido", *pasos]
     filas.extend(f"{n}\ufe0f\u20e3 {paso}" for n, paso in enumerate(pasos, start=1))
     filas.extend(["", "🔎 Una persona lo valida y le confirma por este chat."])
+    if confianza:
+        filas.extend(["", confianza])
     return "\n".join(filas)
