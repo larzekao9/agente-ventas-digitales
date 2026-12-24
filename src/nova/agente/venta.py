@@ -36,7 +36,7 @@ _PIDE = re.compile(
 )
 # Aquí no toca vender: reclamos, gestiones, despedidas o un «no» claro.
 _NO_VENDER = re.compile(
-    r"\b(reclam\w*|reembols\w*|devoluci\w*|devolv\w*|cancel\w*|anul\w*|estafa\w*|queja\w*|pin|"
+    r"\b(reclam\w*|reembols\w*|devoluci\w*|devolv\w*|cancel\w*|anul\w*|[e3]st[a4]f[a4]\w*|queja\w*|pin|"
     r"no (me )?(funciona|llega|llego|abre|sirve|deja|carga)|ya pague|comprobante|"
     r"no,? gracias|no (lo |la )?quiero|no me interesa|no me escrib\w*|deje de|dejen de|"
     r"chau|adios|hasta luego)\b|^\W*(no|nada|ningun[oa])\b\W*$"
@@ -530,7 +530,7 @@ def pregunta_por_su_pago(texto_cliente: str) -> bool:
 def se_siente_estafado(texto_cliente: str) -> bool:
     return bool(
         re.search(
-            r"\b(estafa\w*|denunci\w*|roba\w*|robo|ladron\w*|engan\w*|"
+            r"\b([e3]st[a4]f[a4]\w*|denunci\w*|roba\w*|robo|ladron\w*|engan\w*|"
             r"se(a|an) serio\w*|mentiros\w*)\b",
             plano(texto_cliente),
         )
@@ -884,6 +884,12 @@ def cantidad_dicha(texto_cliente: str) -> int:
     crudo = next(g for g in m.groups() if g and (g.isdigit() or g in _NUMEROS))
     n = int(crudo) if crudo.isdigit() else _NUMEROS[crudo]
     return n if 0 < n <= 50 else 0
+
+
+def solo_un_numero(texto_cliente: str) -> bool:
+    """«1» o «dos», sin nada más."""
+    p = plano(texto_cliente).strip(" .,;:!¡*\n")
+    return p.isdigit() or p in _NUMEROS
 
 
 _CAMBIA_A = re.compile(

@@ -8,6 +8,8 @@ from typing import Any
 import httpx
 import structlog
 
+from nova.agente.guiones import como_se_usa
+from nova.agente.venta import plano
 from nova.arm.client import ArmApiError, ArmUnavailableError
 from nova.channel import repository
 from nova.channel.delivery import record_failure
@@ -372,7 +374,10 @@ async def _enviar_entrega(
     partes = [f"🎁 *{ent.producto}*" + (f" ({ent.unidad} de {ent.de})" if ent.de > 1 else "")]
     if ent.enlace:
         partes.extend(["", "🔗 *Su enlace:*", str(ent.enlace)])
-    partes.extend(["", f"🔐 PIN: *{ent.pin}*", "", "_El PIN es personal. Guarde este mensaje._"])
+    partes.extend(["", f"🔐 PIN: *{ent.pin}*"])
+    if ent.enlace and "navidad" in plano(ent.producto):
+        partes.extend(["", como_se_usa(usted=True)])
+    partes.extend(["", "_El PIN es personal. Guarde este mensaje._"])
     externo = await adapter.send_text(recipient=recipient, text="\n".join(partes))
     try:
         await arm.confirm_delivery(

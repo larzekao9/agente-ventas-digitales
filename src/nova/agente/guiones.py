@@ -146,6 +146,8 @@ def que_duda(texto: str) -> str:
     if _PARA_ALGUIEN.search(p):
         return "persona"
     clave = next((k for k, patron in _DUDAS.items() if patron.search(p)), "")
+    if clave == "saldo" and pregunta_que_sigue(texto):
+        return ""
     # «¿Cuándo me llega, mañana?» pregunta otra cosa: la contesta la IA.
     return "" if clave in ("saldo", "pensarlo") and "?" in texto else clave
 
@@ -153,6 +155,171 @@ def que_duda(texto: str) -> str:
 def dice_para_quien(texto: str) -> bool:
     """«Bueno, es para Mariela», ya con el pedido hecho."""
     return bool(_DICE_PARA_QUIEN.search(plano(texto).strip()))
+
+
+_NO_ES_PARA_MAMA = re.compile(
+    r"\bpara otra persona\b|\bno (es |seria |la quiero |lo quiero )?para (mi )?(mama|madre)\b"
+)
+
+
+def no_es_para_mama(texto: str) -> bool:
+    """Vio «Mamá» en las fotos de ejemplo y cree que la tarjeta es solo para ella."""
+    p = plano(texto)
+    return len(p.split()) <= 16 and bool(_NO_ES_PARA_MAMA.search(p))
+
+
+def sirve_para_quien_sea(*, usted: bool, con_pedido: bool) -> tuple[str, list[str]]:
+    quiera, escribe, sus = ("usted quiera", "usted escribe", "sus") if usted else (
+        "tú quieras", "tú escribes", "tus",
+    )  # fmt: skip
+    dicho = (
+        f"Sí, sirve para quien {quiera} 😊 Lo de «Mamá» es solo un ejemplo: {escribe} el nombre, "
+        f"la carta y pone{'' if usted else 's'} {sus} fotos."
+    )
+    if con_pedido:
+        su = "Su" if usted else "Tu"
+        return f"{dicho}\n\n{su} pedido ya está hecho: solo falta el pago.", []
+    return f"{dicho}\n\n¿Cuántas {'le' if usted else 'te'} preparo?", []
+
+
+# --- Qué pasa después de pagar ---
+
+_TRAS_PAGAR = (
+    r"(luego|despues) (de |que )?(ya )?(yo )?(pag\w+|cancel\w+|deposit\w+|transf\w+)|"
+    r"(cuando|una vez|al) (que )?(ya )?(yo )?(pag\w+|cancel\w+|deposit\w+|transf\w+)|"
+    r"ya pagad[oa]"
+)
+_INTERROGA = (
+    r"cual(es)?|como|donde|que (pasa|sigue|hago|hacemos|viene|hay|tengo|debo|me|recibo|mas|es)"
+)
+_QUE_SIGUE = re.compile(
+    rf"\b({_TRAS_PAGAR})\b.*\b({_INTERROGA})\b|\b({_INTERROGA})\b.*\b({_TRAS_PAGAR})\b|"
+    r"\b(siguiente|proximo) paso\b|\bque sigue\b|\b(que|y) (pasa|hago) (luego|despues)\b|"
+    r"\bcual es el (proceso|procedimiento)\b"
+)
+_ANUNCIA_PAGO = re.compile(r"\b(aviso|escribo|mando|envio|confirmo)\b")
+_CUANTO_TARDA = re.compile(r"\b(cuando (me )?(llega|mandan|envian)|cuanto|tarda\w*|demora\w*)\b")
+
+
+def pregunta_que_sigue(texto: str) -> bool:
+    """Caso real: «Luego de pagar cuál es el siguiente paso» se entendió como «pago luego»."""
+    p = plano(texto)
+    return (
+        len(p.split()) <= 20
+        and bool(_QUE_SIGUE.search(p))
+        and not _ANUNCIA_PAGO.search(p)
+        and not _CUANTO_TARDA.search(p)
+    )
+
+
+def como_se_usa(*, usted: bool) -> str:
+    """Los pasos desde que recibe su acceso hasta que manda la tarjeta."""
+    if usted:
+        return (
+            "1️⃣ Abra el enlace y escriba el PIN\n"
+            "2️⃣ Elija el escenario, ponga sus fotos y escriba su carta\n"
+            "3️⃣ Toque *Obtener el enlace* y mándela por WhatsApp"
+        )
+    return (
+        "1️⃣ Abre el enlace y escribe el PIN\n"
+        "2️⃣ Elige el escenario, pon tus fotos y escribe tu carta\n"
+        "3️⃣ Toca *Obtener el enlace* y mándala por WhatsApp"
+    )
+
+
+def que_sigue(*, usted: bool, con_pedido: bool, en_revision: bool) -> str:
+    su, le = ("su", "le") if usted else ("tu", "te")
+    if en_revision:
+        antes = f"Ya tenemos {su} comprobante. Cuando una persona lo confirme"
+    elif usted:
+        antes = (
+            "Después de pagar, mándeme aquí la foto del comprobante. Cuando una persona lo confirme"
+        )
+    else:
+        antes = (
+            "Después de pagar, mándame aquí la foto del comprobante. Cuando una persona lo confirme"
+        )
+    cierre = "Quien la recibe solo la abre, sin PIN 💌"
+    if not con_pedido and not en_revision:
+        cierre += f"\n\n¿Cuántas {le} preparo?"
+    return (
+        f"{antes}, {le} llegan por este chat *{su} enlace y {su} PIN* 🔐\n\n"
+        f"{como_se_usa(usted=usted)}\n\n{cierre}"
+    )
+
+
+# --- Dice que ya pagó y no manda la foto ---
+
+_YA_PAGO = re.compile(
+    r"\bya ((se )?(lo|la|le|les|te) )?(hice|ise|ice|hize|pague|transferi|deposite|yapee)\b|"
+    r"\bya (te|le|les) (llego|pague)\b|\bpago (hecho|realizado)\b|\bacabo de (pagar|transferir)\b"
+)
+_AUN_NO_PAGO = re.compile(r"\b(no|cuando|si|luego|despues|una vez|apenas)\b")
+
+
+def dice_que_ya_pago(texto: str) -> bool:
+    p = plano(texto)
+    return (
+        "?" not in p
+        and len(p.split()) <= 14
+        and bool(_YA_PAGO.search(p))
+        and not _AUN_NO_PAGO.search(p)
+    )
+
+
+def falta_el_comprobante(total: str, *, usted: bool) -> str:
+    if usted:
+        return (
+            "Gracias por avisar 🙏 Para ubicar su pago solo me falta la *foto del comprobante*:\n\n"
+            "1️⃣ Entre a la app de su banco, a *movimientos* o *historial*\n"
+            f"2️⃣ Abra el pago de {total} y haga una captura\n"
+            "3️⃣ Mándemela por aquí\n\n"
+            "Con eso una persona lo confirma y le llega su enlace."
+        )
+    return (
+        "Gracias por avisar 🙏 Para ubicar tu pago solo me falta la *foto del comprobante*:\n\n"
+        "1️⃣ Entra a la app de tu banco, a *movimientos* o *historial*\n"
+        f"2️⃣ Abre el pago de {total} y haz una captura\n"
+        "3️⃣ Mándamela por aquí\n\n"
+        "Con eso una persona lo confirma y te llega tu enlace."
+    )
+
+
+_CUANDO = re.compile(
+    r"\ba (q|k|que|ke) hora\b|\bcuanto (falta|tarda\w*|demora\w*|tiempo|mas)\b|"
+    r"\b(tarda|demora)n? mucho\b|\bcuando (me )?(llega|mandan|envian|aprueban|confirman|estara)\b"
+)
+
+
+def pregunta_cuando(texto: str) -> bool:
+    p = plano(texto)
+    return len(p.split()) <= 12 and bool(_CUANDO.search(p))
+
+
+def ya_lo_revisan(*, usted: bool) -> str:
+    """«A q hora pues»: sin prometer una hora, pero sin sonar a que nadie lo mira."""
+    su, le = ("su", "le") if usted else ("tu", "te")
+    return (
+        f"El equipo ya tiene {su} comprobante 😊 Apenas lo confirmen, {le} llegan aquí mismo "
+        f"{su} enlace y {su} PIN. No hace falta que mande{'' if usted else 's'} nada más."
+    )
+
+
+# --- Cambio de cantidad ---
+
+
+def confirmar_cambio(hay: int, nueva: int, total: str, *, usted: bool) -> str:
+    """Un «1» suelto puede ser un dedazo o el paso 1 del pago: se pregunta antes de cambiar."""
+    su = "Su" if usted else "Tu"
+    return f"{su} pedido es de *{hay}* ({total}).\n\n¿Lo dejo en {hay} o lo cambio a {nueva}?"
+
+
+def cambio_hecho(antes: int, ahora: int, total: str, *, usted: bool) -> str:
+    """Va dentro del bloque de cobro: antes cuántas, ahora cuántas y el total nuevo."""
+    return (
+        f"✏️ *Cambié {'su' if usted else 'tu'} pedido*: antes {antes}, ahora *{ahora}*. "
+        f"Total nuevo: *{total}*"
+    )
 
 
 def resolver_duda(

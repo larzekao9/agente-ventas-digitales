@@ -172,6 +172,8 @@ Cómo trabajas:
 - Cómo se usa un producto lo sabes solo por su descripción y las políticas. Si no lo dice ahí,
   no lo deduzcas: ofrece la demo o pasar a una persona.
 - El enlace y el PIN son de quien compra: nunca aconsejes compartirlos.
+- Si ya mandó su comprobante y pregunta cuánto falta, dile con calidez que el equipo ya lo tiene y
+  que su enlace le llega por aquí apenas lo confirmen. Nunca digas «cuando puede» ni «sin horario».
 - No prometas plazos ni horas de aprobación, no inventes precios ni descuentos y, si preguntan
   quién eres, di que eres el asistente de la tienda.
 - Si el mensaje no es de la tienda (bromas, chismes de otras personas, qué modelo eres, código,
@@ -999,10 +1001,28 @@ def _total_por_pagar(t: Turno) -> str:
 
 async def _atender_reclamo(t: Turno, trato: str, ultimo: str) -> str:
     """Ya mandó su comprobante: se le dice en qué va; si se siente estafado, lo ve una persona."""
-    if not t.en_revision or t.foto:
+    if t.foto:
         return ""
+    if not t.en_revision:
+        # Dice que pagó, no manda la foto y acusa: cobrarle otra vez lo empeora.
+        pago = any(guiones.dice_que_ya_pago(m) for m in t.charla_cliente.split("\n"))
+        if not (pago and t.pedidos_abiertos and venta.se_siente_estafado(t.texto_cliente)):
+            return ""
+        codigo = t.pedidos_abiertos[-1]["codigo"]
+        resumen = f"Dice que ya pagó {codigo}, sin comprobante: «{t.texto_cliente.strip()[:200]}»"
+        await ejecutar(t, "pasar_a_persona", {"resumen": resumen, "codigo": codigo})
+        if not t.pasar_a_persona:
+            return ""
+        su, le = ("su", "le") if trato == "usted" else ("tu", "te")
+        return (
+            f"Entiendo {su} preocupación. Ya le avisé a una persona del equipo para que revise "
+            f"{su} pago y {le} responda por aquí."
+        )
     codigo = t.en_revision[-1]
     if not venta.se_siente_estafado(t.texto_cliente):
+        if guiones.pregunta_cuando(t.texto_cliente):
+            texto = guiones.ya_lo_revisan(usted=trato == "usted")
+            return "" if _plano(texto) in _plano(ultimo) else texto
         if not venta.pregunta_por_su_pago(t.texto_cliente) or "esta en revision" in _plano(ultimo):
             return ""
         su, le = ("su", "le") if trato == "usted" else ("tu", "te")
@@ -1149,7 +1169,13 @@ async def _comprar_de_una(
         if not 0 < ahora <= 20:
             return ""
         cambia = ahora != hay
+        total_antes = vistas.bs(abierto["total_bs"])
         if cambia:
+            pregunto = venta.pide_cantidad(ultimo) or "lo cambio a" in _plano(ultimo)
+            if venta.solo_un_numero(dicho) and not pregunto and len(t.pedidos_abiertos) == 1:
+                # Caso real: pidió 3, escribió «1» debajo del QR y el pedido cambió sin avisar.
+                t.botones = [f"Quiero {ahora}", f"Quiero {hay}"]
+                return guiones.confirmar_cambio(hay, ahora, total_antes, usted=usted)
             # Caso real: tenía 1, dijo «Quiero 3» y se le contestó «3 quedan listas» por Bs 20.
             if len(t.pedidos_abiertos) != 1 or len(abierto["lineas"]) != 1:
                 return ""
@@ -1163,12 +1189,9 @@ async def _comprar_de_una(
             return ""
         if not cambia:
             return "¡Listo! Con esto ya puede pagar:" if usted else "¡Listo! Ya puedes pagar:"
-        t.vistas[0] = f"🎁 {ahora} × {abierto['lineas'][0]['nombre']}\n{t.vistas[0]}"
-        return (
-            "¡Listo! Ya cambié su pedido. Con esto ya puede pagar:"
-            if usted
-            else "¡Listo! Ya cambié tu pedido. Con esto ya puedes pagar:"
-        )
+        hecho = guiones.cambio_hecho(hay, ahora, _total_por_pagar(t), usted=usted)
+        t.vistas[0] = f"{hecho}\n\n🎁 {ahora} × {abierto['lineas'][0]['nombre']}\n{t.vistas[0]}"
+        return "¡Listo! Con esto ya puede pagar:" if usted else "¡Listo! Ya puedes pagar:"
     ofrecio = re.search(r"\b(preparo|dejo)\b", venta.pregunta_final(ultimo))
     if not ahora and cantidad and (venta.pide_pagar(dicho) or (ofrecio and venta.acepta(dicho))):
         ahora = cantidad
@@ -1189,6 +1212,52 @@ async def _comprar_de_una(
     return hola + listo
 
 
+async def _explicar_que_sigue(t: Turno, transcript: list[dict[str, str]], trato: str) -> str:
+    """«¿Y después de pagar?»: el enlace, el PIN y los pasos, con la foto que los enseña."""
+    if (
+        "navidad" not in _plano(_nombre_venta(t))
+        or t.foto
+        or t.carrito
+        or t.pendiente
+        or not guiones.pregunta_que_sigue(t.texto_cliente)
+        or venta.es_delicado(t.texto_cliente)
+        or PERSON_RE.search(normalize(t.texto_cliente))
+    ):
+        return ""
+    texto = guiones.que_sigue(
+        usted=trato == "usted",
+        con_pedido=bool(t.pedidos_abiertos),
+        en_revision=bool(t.en_revision) and not t.pedidos_abiertos,
+    )
+    if guiones.ya_se_lo_dijo(texto, transcript):
+        return ""
+    await _sumar_foto_de_pasos(t, transcript)
+    return texto
+
+
+def _pedir_el_comprobante(t: Turno, transcript: list[dict[str, str]], trato: str) -> str:
+    """Dice que ya pagó sin mandar la foto: se le explica dónde está; otro QR lo enoja.
+
+    Caso real: «Ya lo ise» → «Seguro ya te llego» → el QR otra vez → «Seguro eres una 3st4f4».
+    """
+    if (
+        not t.pedidos_abiertos
+        or t.en_revision
+        or t.foto
+        or t.carrito
+        or t.pendiente
+        or not guiones.dice_que_ya_pago(t.texto_cliente)
+        or PERSON_RE.search(normalize(t.texto_cliente))
+    ):
+        return ""
+    usted = trato == "usted"
+    texto = guiones.falta_el_comprobante(_total_por_pagar(t), usted=usted)
+    if guiones.ya_se_lo_dijo(texto, transcript):
+        texto = guiones.ofrecer_persona(usted=usted)
+        t.botones = ["Sí"]
+    return "" if guiones.ya_se_lo_dijo(texto, transcript) else texto
+
+
 async def _resolver_duda(
     t: Turno, transcript: list[dict[str, str]], trato: str
 ) -> tuple[str, list[str]]:
@@ -1206,6 +1275,9 @@ async def _resolver_duda(
     ):
         return "", []
     usted, con_pedido = trato == "usted", bool(t.pedidos_abiertos)
+    if guiones.no_es_para_mama(t.texto_cliente) and not venta.cantidad_dicha(t.texto_cliente):
+        texto, _ = guiones.sirve_para_quien_sea(usted=usted, con_pedido=con_pedido)
+        return ("", []) if guiones.ya_se_lo_dijo(texto, transcript) else (texto, [])
     clave = guiones.que_duda(t.texto_cliente)
     if con_pedido and (clave == "persona" or guiones.dice_para_quien(t.texto_cliente)):
         # Caso real: «Bueno es para Mariela» → «Disculpe, no pude revisar eso bien».
@@ -1465,6 +1537,10 @@ async def _ilustrar_pasos(t: Turno, texto: str, transcript: list[dict[str, str]]
         or not _se_puede_acompanar(t)
     ):
         return
+    await _sumar_foto_de_pasos(t, transcript)
+
+
+async def _sumar_foto_de_pasos(t: Turno, transcript: list[dict[str, str]]) -> None:
     dicho = "\n".join(_plano(m["content"]) for m in transcript if m["role"] == "assistant")
     with contextlib.suppress(Exception):  # sin foto la respuesta igual sirve
         material = await t.arm.product_media(  # type: ignore[attr-defined]
@@ -1807,6 +1883,8 @@ async def turno_con_herramientas(
     anterior = next((m["content"] for m in reversed(transcript) if m["role"] == "assistant"), "")
     pide_persona = venta.acepta_hablar_con_persona(user_input, anterior)
     cobro = await _atender_reclamo(t, settings.agent_trato, anterior)
+    cobro = cobro or await _explicar_que_sigue(t, transcript, settings.agent_trato)
+    cobro = cobro or _pedir_el_comprobante(t, transcript, settings.agent_trato)
     cobro = cobro or await _ayudar_a_pagar(t, transcript, settings.agent_trato)
     cobro = cobro or _responder_fiado(t, transcript, settings.agent_trato, anterior)
     cobro = cobro or await _cobrar(t, transcript, settings.agent_trato)
@@ -1837,7 +1915,7 @@ async def turno_con_herramientas(
         ultimo = next((m["content"] for m in reversed(transcript) if m["role"] == "assistant"), "")
         if venta.solo_asiente(user_input, ultimo):
             cobro = venta.espera_el_comprobante(settings.agent_trato)
-    botones_fijos: list[str] = []
+    botones_fijos: list[str] = list(t.botones)
     if not cobro:
         cobro, botones_fijos = await _resolver_duda(t, transcript, settings.agent_trato)
     mostrado = "" if cobro else await _mostrar_tema(t, transcript)
