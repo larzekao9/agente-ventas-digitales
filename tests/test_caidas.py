@@ -1,5 +1,7 @@
 """Si se cae la IA o Kapso nadie se pierde: todo queda en cola y se atiende al volver."""
 
+import asyncio
+import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -9,6 +11,7 @@ from typing import Any
 import anthropic
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from nova.channel import outbox_worker, repository
 from nova.channel.delivery import is_retryable
@@ -379,6 +382,62 @@ class DosIAs:
 
     def with_options(self, **_: Any) -> Any:
         return self
+
+
+async def test_la_segunda_cuenta_contesta_en_su_direccion_y_con_su_clave() -> None:
+    """Dos servidores de verdad: el principal sin saldo y el de respaldo en otra dirección."""
+    pedidos: list[tuple[str, str, str]] = []
+
+    async def atender(lector: asyncio.StreamReader, salida: asyncio.StreamWriter) -> None:
+        cabeza = (await lector.readuntil(b"\r\n\r\n")).decode().lower()
+        campos = dict(x.split(": ", 1) for x in cabeza.split("\r\n")[1:] if ": " in x)
+        cuerpo = json.loads(await lector.readexactly(int(campos["content-length"])))
+        pedidos.append((campos["host"], campos["authorization"], cuerpo["model"]))
+        bien = campos["host"].endswith(str(puertos[1]))
+        datos = json.dumps(
+            {
+                "id": "m",
+                "type": "message",
+                "role": "assistant",
+                "model": cuerpo["model"],
+                "content": [{"type": "text", "text": "hola"}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            }
+            if bien
+            else {"type": "error", "error": {"type": "authentication_error", "message": "x"}}
+        ).encode()
+        estado = b"200 OK" if bien else b"401 Unauthorized"
+        salida.write(
+            b"HTTP/1.1 " + estado + b"\r\ncontent-type: application/json\r\nconnection: close"
+            b"\r\ncontent-length: " + str(len(datos)).encode() + b"\r\n\r\n" + datos
+        )
+        await salida.drain()
+        salida.close()
+
+    servidores = [await asyncio.start_server(atender, "127.0.0.1", 0) for _ in range(2)]
+    puertos = [s.sockets[0].getsockname()[1] for s in servidores]
+    ajustes = AJUSTES.model_copy(
+        update={
+            "anthropic_api_key": SecretStr("clave-uno"),
+            "anthropic_base_url": f"http://127.0.0.1:{puertos[0]}",
+            "anthropic_api_key_respaldo": SecretStr("clave-dos"),
+            "anthropic_base_url_respaldo": f"http://127.0.0.1:{puertos[1]}",
+        }
+    )
+    models_gateway.principal_sana()
+    try:
+        turno = await AnthropicGateway(ajustes).tool_turn(
+            system=[], messages=[{"role": "user", "content": "hola"}], tools=[]
+        )
+    finally:
+        models_gateway.principal_sana()
+        for s in servidores:
+            s.close()
+    assert turno.content[0].text == "hola"
+    assert pedidos[0][0].endswith(str(puertos[0])) and pedidos[0][1] == "bearer clave-uno"
+    assert pedidos[-1][1:] == ("bearer clave-dos", ajustes.anthropic_model_respaldo)
 
 
 async def test_si_cae_la_ia_principal_contesta_la_de_respaldo() -> None:
