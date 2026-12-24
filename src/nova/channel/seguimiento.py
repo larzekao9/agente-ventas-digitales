@@ -2,8 +2,8 @@
 
 A las dos horas de silencio se mira cómo quedó la charla: *caliente* (iba a comprar), *tibio*
 (preguntó y no siguió) o *frío* (no quiso, reclama o molesta). A los dos primeros les llega un
-recordatorio con la foto del producto. Uno por conversación, para siempre: si no contesta, no se
-le vuelve a escribir.
+recordatorio con la foto del producto, uno por conversación para siempre. Aparte, cada pedido que
+quedó sin pagar tiene el suyo, con el QR: quien volvió y armó su pedido no se queda sin aviso.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -164,7 +165,12 @@ async def clasificar(
 
 
 def redactar(
-    lead: Lead, *, transcript: list[dict[str, str]], producto: Any, trato: str
+    lead: Lead,
+    *,
+    transcript: list[dict[str, str]],
+    producto: Any,
+    trato: str,
+    con_qr: bool = False,
 ) -> tuple[str, list[str]]:
     """Texto y opciones para tocar. Los escribe el código: aquí la IA no promete ni inventa nada."""
     usted = trato == "usted"
@@ -172,6 +178,12 @@ def redactar(
     hola = f"Hola, {nombre.split()[0].capitalize()} 😊" if nombre else "Hola 😊"
     su, le = ("su", "le") if usted else ("tu", "te")
     cuantas = ["Quiero 1", "Quiero 2", "Quiero 3"]
+    if lead.etapa == "por_pagar" and con_qr:
+        return (
+            f"{hola} ¿Retomamos {su} pedido? El *{lead.codigo}* de {lead.total} ya está listo: "
+            f"solo falta el pago.\n\n{como_pagar(usted)}",
+            [],
+        )
     if lead.etapa == "por_pagar":
         return (
             f"{hola} ¿Retomamos {su} pedido? El *{lead.codigo}* de {lead.total} ya está listo: "
@@ -194,11 +206,24 @@ def redactar(
     )
 
 
+def como_pagar(usted: bool) -> str:
+    """Va debajo del QR: casi todos pagan desde el mismo celular en el que lo reciben."""
+    if usted:
+        return (
+            "Este es el QR: guárdelo y súbalo en la app de su banco. Después mándeme aquí la foto "
+            "del comprobante y le llega todo por este chat."
+        )
+    return (
+        "Este es el QR: guárdalo y súbelo en la app de tu banco. Después mándame aquí la foto "
+        "del comprobante y te llega todo por este chat."
+    )
+
+
 def armar(
     texto: str, opciones: list[str], foto: dict[str, Any] | None
 ) -> tuple[str, dict[str, Any]]:
     """Un solo mensaje: la foto arriba, el texto y las opciones para tocar."""
-    extra = {"aviso": "seguimiento", **({"foto": foto["foto"]} if foto else {})}
+    extra = {"aviso": "seguimiento", **({"foto": foto["foto"]} if foto and "foto" in foto else {})}
     if opciones:
         salida = _buttons_reply(texto, opciones, foto)
         return "buttons", {**salida["payload"], **extra}
@@ -227,6 +252,15 @@ async def _foto(
     return None
 
 
+async def trato_y_qr(arm: Any, *, tenant_id: str, trato: str) -> tuple[str, dict[str, Any] | None]:
+    """Cómo le habla el negocio a sus clientes y su QR, si lo tiene cargado."""
+    with contextlib.suppress(Exception):
+        info = await arm.get_business_info(tenant_id=tenant_id)
+        qr = info.qr and {"image_base64": info.qr.base64, "mime_type": info.qr.mime}
+        return (info.trato if info.trato in ("usted", "tu") else trato), qr or None
+    return trato, None
+
+
 async def preparar(
     gateway: Any,
     arm: Any,
@@ -245,11 +279,14 @@ async def preparar(
     )
     if lead.etapa == "cerrado":
         return lead, None
-    with contextlib.suppress(Exception):
-        info = await arm.get_business_info(tenant_id=tenant_id)
-        trato = info.trato if info.trato in ("usted", "tu") else trato
+    trato, qr = await trato_y_qr(arm, tenant_id=tenant_id, trato=trato)
     productos = await arm.search_catalog(tenant_id=tenant_id, query=None)
     producto = productos[0] if len(productos) == 1 else None
+    if lead.etapa == "por_pagar" and qr:
+        texto, opciones = redactar(
+            lead, transcript=transcript, producto=producto, trato=trato, con_qr=True
+        )
+        return lead, armar(texto, opciones, qr)
     texto, opciones = redactar(lead, transcript=transcript, producto=producto, trato=trato)
     foto = (
         await _foto(arm, tenant_id=tenant_id, producto=producto, transcript=transcript)
@@ -262,8 +299,16 @@ async def preparar(
 _CANDIDATOS_SQL = """
     SELECT c.id, c.tenant_id, c.external_conversation_id, c.last_inbound_at,
            cu.phone_number, cu.business_scoped_user_id, i.ultimo, l.payload AS lead,
+           (SELECT MAX(s.created_at) FROM outbox_messages s WHERE s.tenant_id = c.tenant_id
+            AND s.conversation_id = c.id AND (s.idempotency_key LIKE 'seguimiento:%%'
+                 OR s.idempotency_key LIKE 'saludo:%%')) AS se_le_escribio,
            EXISTS (SELECT 1 FROM outbox_messages s WHERE s.tenant_id = c.tenant_id
-                   AND s.idempotency_key = 'seguimiento:' || c.id) AS ya_se_le_escribio
+                   AND s.conversation_id = c.id
+                   AND s.idempotency_key LIKE 'saludo:%%') AS saludado,
+           ARRAY(SELECT e.payload->>'codigo' FROM conversation_events e
+                 WHERE e.tenant_id = c.tenant_id AND e.conversation_id = c.id AND e.kind = 'lead'
+                   AND e.payload->>'seguimiento' = 'enviado'
+                   AND e.payload->>'codigo' <> '') AS pedidos_recordados
     FROM conversations c
     JOIN customers cu ON cu.id = c.customer_id
     JOIN LATERAL (
@@ -294,11 +339,17 @@ _CANDIDATOS_SQL = """
 """
 
 
-async def candidatos(
-    conn: Any, settings: Settings, *, ahora: datetime, conv: int | None = None
+async def calladas(
+    conn: Any,
+    settings: Settings,
+    *,
+    ahora: datetime,
+    silencio: timedelta,
+    tope: timedelta = TOPE,
+    conv: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Conversaciones calladas que todavía no se miraron desde el último mensaje del cliente."""
-    viejo = ahora - TOPE
+    """Chats que atiende el agente, ya contestados, donde el cliente lleva un rato sin escribir."""
+    viejo = ahora - tope
     if settings.seguimiento_desde.strip():
         desde = datetime.fromisoformat(settings.seguimiento_desde.replace("Z", "+00:00"))
         viejo = max(viejo, desde if desde.tzinfo else desde.replace(tzinfo=UTC))
@@ -307,20 +358,40 @@ async def candidatos(
             _CANDIDATOS_SQL,
             {
                 "viejo": viejo,
-                "callado": ahora - timedelta(hours=settings.seguimiento_horas),
+                "callado": ahora - silencio,
                 "conv": conv,
                 "sin_simulados": omitir_simulados(settings),
             },
         )
-        filas = await cur.fetchall()
+        return [dict(f) for f in await cur.fetchall()]
+
+
+async def candidatos(
+    conn: Any, settings: Settings, *, ahora: datetime, conv: int | None = None
+) -> list[dict[str, Any]]:
+    """Conversaciones calladas que todavía no se miraron desde el último mensaje del cliente."""
+    filas = await calladas(
+        conn,
+        settings,
+        ahora=ahora,
+        silencio=timedelta(hours=settings.seguimiento_horas),
+        conv=conv,
+    )
     tocan = []
     for f in filas:
         lead = f["lead"] or {}
-        if lead.get("ultimo") == f["ultimo"] and not (
+        espero = (
             lead.get("seguimiento") == "despues" and ahora - f["last_inbound_at"] >= ESPERA_SI_AVISO
-        ):
+        )
+        # Los que se miraron antes de que cada pedido tuviera su propio recordatorio.
+        sin_el_suyo = (
+            lead.get("seguimiento") == "ya_tuvo"
+            and lead.get("etapa") == "por_pagar"
+            and "codigo" not in lead
+        )
+        if lead.get("ultimo") == f["ultimo"] and not espero and not sin_el_suyo:
             continue
-        tocan.append(dict(f))
+        tocan.append(f)
     return tocan
 
 
@@ -363,6 +434,7 @@ async def _anotar(conn: Any, fila: dict[str, Any], lead: Lead, seguimiento: str)
                         "nivel": lead.nivel,
                         "etapa": lead.etapa,
                         "motivo": lead.motivo,
+                        "codigo": lead.codigo,
                         "ultimo": fila["ultimo"],
                         "seguimiento": seguimiento,
                     }
@@ -371,23 +443,14 @@ async def _anotar(conn: Any, fila: dict[str, Any], lead: Lead, seguimiento: str)
         )
 
 
-async def atender(
-    settings: Settings,
-    fila: dict[str, Any],
-    *,
-    gateway: Any,
-    arm: Any,
-    adapter: Any,
-    ahora: datetime,
-) -> str:
-    """Clasifica a un cliente, lo anota y, si toca, le escribe. Devuelve qué se hizo."""
+async def leer_charla(
+    settings: Settings, fila: dict[str, Any]
+) -> tuple[list[dict[str, str]], set[str], int] | None:
+    """Lo conversado, las frases del anuncio y cuánto se fue de tema. None = agente en pausa."""
     tenant_id, conv_id = str(fila["tenant_id"]), int(fila["id"])
-    resource_id = build_resource_id(
-        phone_number=fila["phone_number"], business_scoped_user_id=fila["business_scoped_user_id"]
-    )
     async with get_db_connection(settings, register_pgvector=False) as conn:
         if (await get_emergency_mode(conn, tenant_id=tenant_id)).value != "normal":
-            return "apagado"
+            return None
         transcript = await load_transcript(
             conn,
             tenant_id=tenant_id,
@@ -398,40 +461,46 @@ async def atender(
         anuncio = await frases_de_anuncio(conn, tenant_id=tenant_id, conversation_id=conv_id)
         puntos = await fuera_de_tema_seguidos(conn, tenant_id=tenant_id, conversation_id=conv_id)
         await conn.commit()
-    # Fuera de la transacción: mientras la IA lee, el cliente puede volver a escribir.
-    lead, mensaje = await preparar(
-        gateway,
-        arm,
-        tenant_id=tenant_id,
-        resource_id=resource_id,
-        transcript=transcript,
-        trato=settings.agent_trato,
-        puntos=puntos,
-        anuncio=anuncio,
+    return transcript, anuncio, puntos
+
+
+def resource_id_de(fila: dict[str, Any]) -> str:
+    return build_resource_id(
+        phone_number=fila["phone_number"], business_scoped_user_id=fila["business_scoped_user_id"]
     )
+
+
+async def escribirle(
+    settings: Settings,
+    fila: dict[str, Any],
+    *,
+    lead: Lead,
+    mensaje: tuple[str, dict[str, Any]] | None,
+    clave: str,
+    decidir: Callable[[dict[str, Any]], str],
+    siguen: Callable[[Any], Awaitable[list[dict[str, Any]]]],
+    arm: Any,
+    adapter: Any,
+    ahora: datetime,
+) -> str:
+    """Con el chat tomado, vuelve a mirar que nada cambió, lo anota y manda el mensaje."""
+    tenant_id, conv_id = str(fila["tenant_id"]), int(fila["id"])
     async with get_db_connection(settings, register_pgvector=False) as conn:
         if not await acquire_conversation_turn_lock(
             conn, tenant_id=tenant_id, conversation_id=conv_id, wait=False
         ):
             return "ocupado"
-        siguen = await candidatos(conn, settings, ahora=ahora, conv=conv_id)
-        if not siguen or siguen[0]["ultimo"] != fila["ultimo"]:
+        filas = await siguen(conn)
+        if not filas or filas[0]["ultimo"] != fila["ultimo"]:
             return "ocupado"  # volvió a escribir mientras tanto
-        if mensaje is None:
-            seguimiento = "no"
-        elif siguen[0]["ya_se_le_escribio"]:
-            seguimiento = "ya_tuvo"
-        elif lead.despues and ahora - fila["last_inbound_at"] < ESPERA_SI_AVISO:
-            seguimiento = "despues"
-        else:
-            seguimiento = "enviado"
+        seguimiento = decidir(filas[0]) if mensaje is not None else "no"
         await _anotar(conn, fila, lead, seguimiento)
         if seguimiento == "enviado" and mensaje is not None:
             outbox_id = await repository.enqueue_outbox_message(
                 conn,
                 tenant_id=tenant_id,
                 conversation_db_id=conv_id,
-                idempotency_key=f"seguimiento:{conv_id}",
+                idempotency_key=clave,
                 delivery_mode=mensaje[0],
                 payload=mensaje[1],
             )
@@ -452,10 +521,80 @@ async def atender(
             arm,
             tenant_id=tenant_id,
             conversation_id=conv_id,
-            resource_id=resource_id,
+            resource_id=resource_id_de(fila),
             datos=aviso,
         )
     return seguimiento
+
+
+async def atender(
+    settings: Settings,
+    fila: dict[str, Any],
+    *,
+    gateway: Any,
+    arm: Any,
+    adapter: Any,
+    ahora: datetime,
+) -> str:
+    """Clasifica a un cliente, lo anota y, si toca, le escribe. Devuelve qué se hizo."""
+    conv_id = int(fila["id"])
+    leido = await leer_charla(settings, fila)
+    if leido is None:
+        return "apagado"
+    transcript, anuncio, puntos = leido
+    # Fuera de la transacción: mientras la IA lee, el cliente puede volver a escribir.
+    lead, mensaje = await preparar(
+        gateway,
+        arm,
+        tenant_id=str(fila["tenant_id"]),
+        resource_id=resource_id_de(fila),
+        transcript=transcript,
+        trato=settings.agent_trato,
+        puntos=puntos,
+        anuncio=anuncio,
+    )
+
+    def decidir(actual: dict[str, Any]) -> str:
+        if lead.codigo:
+            tuvo = lead.codigo in actual["pedidos_recordados"]
+        else:
+            tuvo = actual["se_le_escribio"] is not None
+        if tuvo:
+            return "ya_tuvo"
+        if lead.despues and ahora - fila["last_inbound_at"] < ESPERA_SI_AVISO:
+            return "despues"
+        return "enviado"
+
+    return await escribirle(
+        settings,
+        fila,
+        lead=lead,
+        mensaje=mensaje,
+        clave=f"seguimiento:{conv_id}" + (f":{lead.codigo}" if lead.codigo else ""),
+        decidir=decidir,
+        siguen=lambda conn: candidatos(conn, settings, ahora=ahora, conv=conv_id),
+        arm=arm,
+        adapter=adapter,
+        ahora=ahora,
+    )
+
+
+async def sin_los_de_kapso(
+    conn: Any, settings: Settings, filas: list[dict[str, Any]], http: httpx.AsyncClient
+) -> list[dict[str, Any]]:
+    """Quita a los que ya atendió alguien desde Kapso.
+
+    Si Kapso no contesta, falla la vuelta entera: sin saberlo no se le escribe a nadie.
+    """
+    atendidos: set[str] = set()
+    for tenant_id in {str(f["tenant_id"]) for f in filas}:
+        atendidos |= await atendidos_por_kapso(
+            conn,
+            settings_for_tenant(settings, tenant_id),
+            [f for f in filas if f["tenant_id"] == tenant_id],
+            http,
+        )
+    return [f for f in filas if str(f["external_conversation_id"]) not in atendidos]
 
 
 async def dar_seguimiento(
@@ -476,17 +615,8 @@ async def dar_seguimiento(
         filas = await candidatos(conn, settings, ahora=ahora)
         if not filas:
             return hechos
-        atendidos: set[str] = set()
-        for tenant_id in {str(f["tenant_id"]) for f in filas}:
-            # Si Kapso no contesta, falla la vuelta entera: sin saberlo no se le escribe a nadie.
-            atendidos |= await atendidos_por_kapso(
-                conn,
-                settings_for_tenant(settings, tenant_id),
-                [f for f in filas if f["tenant_id"] == tenant_id],
-                http,
-            )
+        filas = await sin_los_de_kapso(conn, settings, filas, http)
         await conn.commit()
-    filas = [f for f in filas if str(f["external_conversation_id"]) not in atendidos]
     gateway = gateway or get_model_gateway(settings)
     for fila in filas[:POR_VUELTA]:
         tenant_id = str(fila["tenant_id"])

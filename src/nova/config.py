@@ -76,6 +76,8 @@ class Settings(BaseSettings):
     seguimiento_horas: float = Field(default=2.0, ge=0.0, le=20.0)
     # Fecha ISO: a quien escribió por última vez antes no se le manda (vacío = últimas 23 h).
     seguimiento_desde: str = ""
+    # Último mensaje de la campaña, a los tibios y a los pedidos sin pagar (vacío = no se manda).
+    saludo_navidad: str = "2026-12-24T23:40:00-04:00"
     # Cerebro del agente: solo «herramientas» con MODEL_PROVIDER=anthropic para productos digitales.
     agent_mode: Literal["actual", "herramientas"] = "herramientas"
     # Trato al cliente en las respuestas del cerebro con herramientas.

@@ -13,6 +13,7 @@ from nova.channel.arm_events_router import router as arm_events_router
 from nova.channel.arm_inbox_router import router as arm_inbox_router
 from nova.channel.outbox_worker import run_outbox_worker, worker_enabled
 from nova.channel.recuperar import recuperar_habilitado, run_recuperar
+from nova.channel.saludo import run_saludo, saludo_habilitado
 from nova.channel.seguimiento import run_seguimiento, seguimiento_habilitado
 from nova.channel.webhook_router import router as webhook_router
 from nova.config import Settings, get_settings
@@ -96,9 +97,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         seguimiento = (
             asyncio.create_task(run_seguimiento(cfg)) if seguimiento_habilitado(cfg) else None
         )
+        saludo = asyncio.create_task(run_saludo(cfg)) if saludo_habilitado(cfg) else None
         try:
             yield
         finally:
+            if saludo:
+                saludo.cancel()
             if seguimiento:
                 seguimiento.cancel()
             expiry.cancel()

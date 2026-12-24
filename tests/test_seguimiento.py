@@ -251,7 +251,41 @@ async def test_con_pedido_sin_pagar_retoma_el_pedido(eva: Cliente) -> None:
     kapso = Kapso()
     arm = ArmPorPagarConTemas(pago="pendiente")
     assert await vuelta(eva, Lector("caliente"), kapso, arm=arm) == {"enviado": 1}
-    assert "P-0002" in kapso.enviados[0] and kapso.enviados[0].endswith("QR para pagar?")
+    assert "P-0002" in kapso.enviados[0] and "comprobante" in kapso.enviados[0]
+    fila = (await eva.salida())[-1]
+    assert fila["payload_json"]["image_base64"] == "QUJD"  # el QR va en el mismo mensaje
+
+
+@pytest.mark.integration
+async def test_el_pedido_sin_pagar_tiene_su_propio_recordatorio(eva: Cliente) -> None:
+    kapso, arm = Kapso(), ArmPorPagarConTemas(pago="pendiente")
+
+    async def vuelve() -> None:
+        await eva.escribe("ok")
+        await eva.sql("UPDATE inbox_messages SET status = 'processed' WHERE tenant_id = %s")
+        await callada(eva, 3)
+
+    assert await vuelta(eva, Lector(), kapso) == {"enviado": 1}  # preguntó y se fue
+    await vuelve()  # armó su pedido y no pagó: aunque ya tuvo uno, este es otro asunto
+    assert await vuelta(eva, Lector("caliente"), kapso, arm=arm) == {"enviado": 1}
+    await vuelve()  # del mismo pedido no se le insiste
+    assert await vuelta(eva, Lector("caliente"), kapso, arm=arm) == {"ya_tuvo": 1}
+    assert await vuelta(eva, Lector("caliente"), kapso, arm=arm) == {}
+    assert len(kapso.enviados) == 2
+    # Lo anotó la versión anterior, que no miraba pedidos: se revisa una vez más y sale.
+    await eva.sql(
+        "DELETE FROM outbox_messages WHERE tenant_id = %s AND idempotency_key LIKE %s",
+        "seguimiento:%:P-0002",
+    )
+    await eva.sql(
+        "DELETE FROM conversation_events WHERE tenant_id = %s "
+        "AND payload->>'seguimiento' = 'enviado'"
+    )
+    await eva.sql(
+        "UPDATE conversation_events SET payload = payload - 'codigo' WHERE tenant_id = %s"
+    )
+    assert await vuelta(eva, Lector("caliente"), kapso, arm=arm) == {"enviado": 1}
+    assert await vuelta(eva, Lector("caliente"), kapso, arm=arm) == {}
 
 
 @pytest.mark.integration
