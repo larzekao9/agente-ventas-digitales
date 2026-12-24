@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from nova.agente import guiones, venta
+from nova.arm.client import ArmApiError
 from nova.arm.schemas import Hallazgo
 from nova.channel import arm_events_router, repository
 from nova.infra.db import get_db_connection
@@ -158,6 +159,76 @@ async def test_volver_a_tocar_el_boton_no_duplica_el_pedido() -> None:
     out = await turno(Claude(), ArmPorPagar(), "Quiero 1", transcript=APERTURA)
     assert out["outbound_image"]["image_base64"] == "QUJD" and "P-0002" in out["reply_text"]
     assert out["commerce_action"] == ""
+
+
+class ArmCambia(ArmPorPagar):
+    """Un pedido P-0002 de una tarjeta, sin pagar, que se puede cambiar."""
+
+    def __init__(self, *, falla: bool = False) -> None:
+        super().__init__(pago="pendiente")
+        self.falla, self.cambios = falla, []
+
+    async def modify_order(self, **kw: Any) -> Any:
+        if self.falla:
+            raise ArmApiError(status_code=409, codigo="conflicto", message="no se pudo")
+        self.cambios.append((kw["order_code"], kw["set_quantities"]))
+        n = kw["set_quantities"][0][1]
+        item = SimpleNamespace(nombre="Tarjeta de Navidad 3D", cantidad=n)
+        pedido = SimpleNamespace(
+            codigo="P-0002", items=[item], total_bs=20.0 * n, subtotal_bs=20.0 * n
+        )
+        return SimpleNamespace(pedido=pedido, cambios=[])
+
+
+@pytest.mark.parametrize(
+    "dicho", ["Quiero 3", "mejor 3", "mejor que sean 3", "ponle 3", "agrégale dos más", "2 más"]
+)
+async def test_cambiar_de_1_a_3_cambia_el_pedido_y_el_total(dicho: str) -> None:
+    # Caso real (P-0021, 24-dic): «3 tarjetas quedan listas» y el pedido seguía en Bs 20.
+    arm, claude = ArmCambia(), Claude()
+    out = await turno(claude, arm, dicho, transcript=APERTURA)
+    assert arm.cambios == [("P-0002", [("tarjeta", 3)])] and claude.vueltas == 0
+    assert "3 × Tarjeta" in out["reply_text"] and "Bs 60,00" in out["reply_text"]
+    assert "Bs 20,00" not in out["reply_text"]
+    assert out["outbound_image"]["image_base64"] == "QUJD"
+
+
+async def test_si_no_se_pudo_cambiar_no_se_dice_que_si() -> None:
+    malo = texto("¡Claro! 3 tarjetas quedan listas para Familia Chino.")
+    out = await turno(Claude(malo, malo), ArmCambia(falla=True), "Quiero 3", transcript=APERTURA)
+    assert "quedan listas" not in out["reply_text"]
+    assert "todavía no cambié su pedido" in out["reply_text"]
+
+
+@pytest.mark.parametrize(
+    ("dicho", "queda"),
+    [
+        ("mejor ponle 2", 2),
+        ("agrégale una más", 4),
+        ("ponme 2 más", 5),
+        ("cámbialo a 5", 5),
+        ("solo una", 1),
+        ("Quiero 1", 1),
+        ("ok", 0),
+        ("está más caro", 0),
+        ("en 2 horas pago", 0),
+    ],
+)
+def test_cuantas_quedan_en_su_pedido(dicho: str, queda: int) -> None:
+    assert venta.cantidad_nueva(dicho, 3) == queda
+
+
+@pytest.mark.parametrize(
+    ("dicho", "n"),
+    [
+        ("¡Claro! 3 tarjetas quedan listas", 3),
+        ("Listo, ahora son *dos tarjetas*", 2),
+        ("¿Le preparo 3 tarjetas?", 0),
+        ("Cada tarjeta lleva 3 fotos", 0),
+    ],
+)
+def test_dice_que_quedan(dicho: str, n: int) -> None:
+    assert venta.dice_que_quedan(dicho) == n
 
 
 @pytest.mark.parametrize("dicho", ["5", "Quiero 1"])

@@ -845,7 +845,7 @@ _NUMEROS = {
 _NUMERO = rf"(\d{{1,2}}|{'|'.join(_NUMEROS)})"
 _COSA = r"( (tarjetas?|unidad(es)?|nomas|no mas|por favor|porfa(vor)?))*"
 _SOLO_CANTIDAD = re.compile(
-    r"^\W*((si|solo|solamente|quiero|quisiera|deme|dame|serian?|con|mejor),? )*"
+    r"^\W*((si|solo|solamente|quiero|quisiera|deme|dame|serian?|sean|que|con|mejor),? )*"
     rf"{_NUMERO}{_COSA}\W*$"
 )
 _QUIERO_CANTIDAD = re.compile(
@@ -884,6 +884,43 @@ def cantidad_dicha(texto_cliente: str) -> int:
     crudo = next(g for g in m.groups() if g and (g.isdigit() or g in _NUMEROS))
     n = int(crudo) if crudo.isdigit() else _NUMEROS[crudo]
     return n if 0 < n <= 50 else 0
+
+
+_CAMBIA_A = re.compile(
+    rf"\b(pon(le|me|ga|gale)?|cambi\w+( a)?|dej\w+( en)?|que sean|sean|baj\w+ a|sub\w+ a|mejor|"
+    rf"solo|en total) {_NUMERO}{_COSA}( en total)?\W*$"
+)
+_SUMA = re.compile(
+    rf"\b(agreg\w*|sum\w*|anad\w*|aument\w*|pon(le|me)?) {_NUMERO}{_COSA}( mas)?\W*$|"
+    rf"\b{_NUMERO}( tarjetas?)? mas\W*$"
+)
+
+
+def cantidad_nueva(texto_cliente: str, hay: int) -> int:
+    """Con un pedido sin pagar: «mejor ponle 2» → 2, «agrégale una más» → una más de las que hay."""
+    p = plano(texto_cliente).strip()
+    suma = _SUMA.search(p)
+    if suma and (re.search(r"\bmas\W*$", p) or not re.match(r"pon", suma.group(0))):
+        return hay + _primer_numero(suma)
+    cambio = _CAMBIA_A.search(p)
+    return _primer_numero(cambio) if cambio else cantidad_dicha(texto_cliente)
+
+
+def _primer_numero(hallado: re.Match[str]) -> int:
+    crudo = next(g for g in hallado.groups() if g and (g.isdigit() or g in _NUMEROS))
+    return int(crudo) if crudo.isdigit() else _NUMEROS[crudo]
+
+
+_QUEDAN = re.compile(
+    rf"\b{_NUMERO} tarjetas?\b[^.?!\n]{{0,25}}\b(list[ao]s?|quedan?|quedaron|preparad\w+)\b|"
+    rf"\b(quedan?|son|dejo|cambie a|deje en) (ya |ahora )?(en |las |a )?{_NUMERO} tarjetas?\b"
+)
+
+
+def dice_que_quedan(texto: str) -> int:
+    """«3 tarjetas quedan listas»: cuántas da por hechas. Cero si no afirma ninguna."""
+    hallado = _QUEDAN.search(_PREGUNTA.sub("", plano(texto).replace("*", "")))
+    return _primer_numero(hallado) if hallado else 0
 
 
 def parece_nombre(texto_cliente: str) -> bool:

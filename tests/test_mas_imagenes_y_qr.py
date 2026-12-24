@@ -92,7 +92,7 @@ async def test_si_cambia_el_pedido_el_qr_va_con_el_total_nuevo() -> None:
             texto("Listo, ya son 3."),
         ),
         ArmCambia(),
-        "mejor que sean 3",
+        "agrégale dos más a mi pedido",
         transcript=charla(PIE),
     )
     assert fotos(out)[-1]["caption"].endswith("Bs 114,00")

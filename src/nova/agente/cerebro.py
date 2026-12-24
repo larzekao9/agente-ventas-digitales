@@ -581,6 +581,10 @@ _NIEGA_OFERTA = re.compile(
     r"\b(no tenemos|no hay|no aplica|no esta vigente|no existe|vencio|ya vencio|no igualamos)\b"
 )
 _MOTIVOS = {
+    "cambio_sin_hacer": (
+        "dices que quedan más o menos tarjetas, pero el pedido sigue igual: usa "
+        "`modificar_pedido` con su código y la cantidad nueva, o no lo afirmes"
+    ),
     "plazo_inventado": (
         "dijiste un plazo (días, semanas, meses o años) que no sale de una herramienta ni de lo "
         "que dijo el cliente; consulta `politicas` o la ficha del producto y usa solo ese dato, "
@@ -835,6 +839,13 @@ def _revisar(texto: str, t: Turno, permitido: str) -> list[str]:
     sin_pedido = sin_pedido and not _OTRA_GESTION.search(plano)
     if sin_pedido and _en_venta(t) and venta.dice_que_arma(texto):
         promesas.append("pedido_sin_armar")
+    if (
+        t.pedidos_abiertos
+        and "armar_pedido" not in t.usadas
+        and (dichas := venta.dice_que_quedan(texto))
+        and dichas not in [_unidades(p) for p in t.pedidos_abiertos]
+    ):
+        promesas.append("cambio_sin_hacer")
     if t.pedidos_abiertos and venta.explica_mal_el_qr(texto):
         promesas.append("explica_mal_el_qr")
     # `pedidos_abiertos` son los que no tienen un pago en revisión: ahí no hay nada recibido.
@@ -1100,6 +1111,10 @@ async def _cobrar(t: Turno, transcript: list[dict[str, str]], trato: str) -> str
     return "¡Listo! Con esto ya puede pagar:" if trato == "usted" else "¡Listo! Ya puedes pagar:"
 
 
+def _unidades(pedido: dict[str, Any]) -> int:
+    return sum(int(ln["cantidad"]) for ln in pedido["lineas"])
+
+
 _PIDE_OTRA = re.compile(r"\b(otr[oa]s?|mas|aparte)\b")
 
 
@@ -1128,11 +1143,32 @@ async def _comprar_de_una(
     ahora = venta.cantidad_dicha(dicho) or int(venta.acepta_una(dicho, ultimo))
     if t.pedidos_abiertos:
         # Volvió a tocar «Quiero 1» con ese pedido sin pagar: se le cobra, no se le hace otro.
-        hay = sum(int(ln["cantidad"]) for ln in t.pedidos_abiertos[-1]["lineas"])
-        otra = _PIDE_OTRA.search(_plano(dicho))
-        if ahora != hay or otra or not await _bloque_de_cobro(t):
+        abierto = t.pedidos_abiertos[-1]
+        hay = _unidades(abierto)
+        ahora = venta.cantidad_nueva(dicho, hay) or ahora
+        if not 0 < ahora <= 20:
             return ""
-        return "¡Listo! Con esto ya puede pagar:" if usted else "¡Listo! Ya puedes pagar:"
+        cambia = ahora != hay
+        if cambia:
+            # Caso real: tenía 1, dijo «Quiero 3» y se le contestó «3 quedan listas» por Bs 20.
+            if len(t.pedidos_abiertos) != 1 or len(abierto["lineas"]) != 1:
+                return ""
+            nueva = [{"producto_id": abierto["lineas"][0]["id"], "cantidad": ahora}]
+            salida = await ejecutar(
+                t, "modificar_pedido", {"codigo": abierto["codigo"], "cantidades": nueva}
+            )
+            if '"ok": true' not in salida:
+                return ""
+        if not await _bloque_de_cobro(t):
+            return ""
+        if not cambia:
+            return "¡Listo! Con esto ya puede pagar:" if usted else "¡Listo! Ya puedes pagar:"
+        t.vistas[0] = f"🎁 {ahora} × {abierto['lineas'][0]['nombre']}\n{t.vistas[0]}"
+        return (
+            "¡Listo! Ya cambié su pedido. Con esto ya puede pagar:"
+            if usted
+            else "¡Listo! Ya cambié tu pedido. Con esto ya puedes pagar:"
+        )
     ofrecio = re.search(r"\b(preparo|dejo)\b", venta.pregunta_final(ultimo))
     if not ahora and cantidad and (venta.pide_pagar(dicho) or (ofrecio and venta.acepta(dicho))):
         ahora = cantidad
@@ -1873,6 +1909,13 @@ async def turno_con_herramientas(
                 texto = "¡Con gusto! 😊 Aquí estoy para lo que necesite."
         if {"explica_mal_el_qr", "pago_no_recibido"} & set(problemas):
             texto = venta.ayuda_para_pagar(settings.agent_trato, _total_por_pagar(t))
+            problemas = []
+        if "cambio_sin_hacer" in problemas:
+            texto = (
+                "Disculpe, todavía no cambié su pedido.\n\n¿Cuántas quiere en total?"
+                if settings.agent_trato == "usted"
+                else "Disculpa, todavía no cambié tu pedido.\n\n¿Cuántas quieres en total?"
+            )
             problemas = []
         if "promete_fiado" in problemas:
             texto = venta.sin_prometer_fiado(texto) or venta.respuesta_fiado(

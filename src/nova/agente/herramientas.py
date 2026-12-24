@@ -951,6 +951,11 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         for abierto in t.pedidos_abiertos:  # el cobro de este turno usa el total nuevo
             if abierto["codigo"] == pedido_nuevo.codigo:
                 abierto["total_bs"] = pedido_nuevo.total_bs
+                id_de = {ln["nombre"]: ln["id"] for ln in abierto["lineas"]}
+                abierto["lineas"] = [
+                    {"id": id_de.get(i.nombre, ""), "nombre": i.nombre, "cantidad": int(i.cantidad)}
+                    for i in pedido_nuevo.items
+                ]
         return {
             "ok": True,
             "codigo": pedido_nuevo.codigo,
