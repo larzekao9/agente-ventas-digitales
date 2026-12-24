@@ -87,7 +87,7 @@ async def test_si_falta_el_nombre_se_pide_y_no_se_dice_que_se_arma() -> None:
     out = await turno(Claude(falso, falso), arm, "2", transcript=charla("Hola", "¿Cuántas quiere?"))
     assert not arm.creados
     assert "rmando" not in out["reply_text"]
-    assert out["reply_text"].endswith("¿A nombre de quién va el pedido?")
+    assert out["reply_text"].endswith(venta.pedir_nombre("usted"))
     assert out["reply_text"].count("?") == 1
 
 

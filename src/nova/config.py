@@ -52,6 +52,13 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-haiku-5-5"
     # Vacío = api.anthropic.com. Con un router compatible: su dirección sin «/v1» (el SDK la añade).
     anthropic_base_url: str = ""
+    # Si esa no contesta, se prueba con esta otra antes de hacer esperar al cliente (vacío = no).
+    # Tiene que aceptar `thinking: disabled`: Sonnet 5.5 y 5.6 lo rechazan. Puede ser otra cuenta.
+    anthropic_model_respaldo: str = "claude-sonnet-5"
+    anthropic_api_key_respaldo: SecretStr = SecretStr("")
+    anthropic_base_url_respaldo: str = ""
+    # Una respuesta normal tarda 2 a 6 s. Más que esto es que se colgó: cada espera ocupa un cupo.
+    anthropic_timeout_seconds: float = Field(default=20.0, gt=0.0)
     # Peticiones a Claude a la vez (los routers suelen limitarlas; con más responden 429).
     anthropic_max_concurrent: int = 10
     # Clientes que se atienden a la vez; los demás esperan en la fila. Cada uno usa una conexión.
@@ -64,7 +71,7 @@ class Settings(BaseSettings):
     recuperar_cada_segundos: float = Field(default=30.0, ge=0.0)
     # Fecha ISO desde la que se buscan en Kapso mensajes que no llegaron (vacío = no se buscan).
     recuperar_entrantes_desde: str = ""
-    recuperar_entrantes_cada: float = Field(default=120.0, ge=10.0)
+    recuperar_entrantes_cada: float = Field(default=45.0, ge=10.0)
     # Horas de silencio tras las que se clasifica al cliente y se le escribe una vez más (0 = no).
     seguimiento_horas: float = Field(default=2.0, ge=0.0, le=20.0)
     # Fecha ISO: a quien escribió por última vez antes no se le manda (vacío = últimas 23 h).

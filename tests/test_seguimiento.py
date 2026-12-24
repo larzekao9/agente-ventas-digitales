@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from nova.agente import venta
-from nova.channel import repository, seguimiento
+from nova.channel import arm_inbox_router, repository, seguimiento
 from nova.channel.seguimiento import Lead, clasificar, dar_seguimiento, nota_del_lead, redactar
 from nova.execution.choices import SAY_PREFIX
 from nova.infra.db import get_db_connection
@@ -328,3 +328,18 @@ async def test_el_panel_muestra_la_clasificacion(eva: Cliente) -> None:
     assert nota is not None and nota["autor"] == "sistema"
     assert "Tibio" in nota["texto"] and "recordatorio" in nota["texto"]
     assert (await ultimo_lead(eva))["seguimiento"] == "enviado"
+
+
+@pytest.mark.integration
+async def test_la_lista_de_chats_dice_el_nivel(eva: Cliente, monkeypatch: Any) -> None:
+    async def firmada(_: Any) -> tuple[str, bytes]:
+        return eva.tenant, b""
+
+    monkeypatch.setattr(arm_inbox_router, "_verificar_peticion", firmada)
+    monkeypatch.setattr(arm_inbox_router, "get_settings", lambda: AJUSTES)
+    pedir: Any = arm_inbox_router.listar_conversaciones
+    antes = (await pedir(None, estado="", q="", limite=50))["conversaciones"][0]
+    assert (antes["nivel"], antes["seguimiento"]) == (None, None)
+    await vuelta(eva, Lector("caliente"), Kapso())
+    chat = (await pedir(None, estado="", q="", limite=50))["conversaciones"][0]
+    assert (chat["nivel"], chat["seguimiento"]) == ("caliente", "enviado")

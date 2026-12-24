@@ -756,6 +756,10 @@ async def process_conversation_turn(
                                     intento=intento + 1,
                                     error=str(exc.__cause__ or exc)[:300],
                                 )
+                                # Con la IA caída, insistir solo ocupa un cupo que otro necesita.
+                                probar = getattr(meter, "ping", None)
+                                if ia_caida() or (probar and not await probar()):
+                                    break
                         if turn_out is None and ultimo_err is not None:
                             await _esperar_si_se_puede(meter, conv_db_id)
                             turn_out = _pasar_por_falla(settings, "claude_no_disponible")

@@ -358,6 +358,7 @@ class Turno:
     fuera_de_tema: int = 0
     imagen: dict[str, Any] | None = None
     nota_memoria: dict[str, str] = field(default_factory=dict)
+    cantidad_dicha: int = 0  # cuántas pidió, también al decir que sí a «¿le preparo una?»
     charla_cliente: str = ""  # todo lo que el cliente ha escrito, con el mensaje de ahora
     pedidos_abiertos: list[dict[str, Any]] = field(default_factory=list)  # sin pagar, modificables
     en_revision: list[str] = field(default_factory=list)  # con comprobante, sin revisar todavía
@@ -623,7 +624,7 @@ def _listo_para_cobrar(t: Turno, items: list[tuple[str, int]], nombre: str) -> b
     if normalize(nombre).split()[0] in _NO_NOMBRE_PROPIO:
         return False
     dichas = [n for x in t.charla_cliente.splitlines() if (n := venta.cantidad_dicha(x))]
-    return bool(dichas) and dichas[-1] == items[0][1]
+    return items[0][1] in (dichas[-1] if dichas else 0, t.cantidad_dicha)
 
 
 async def _crear_pedido(t: Turno) -> dict[str, Any]:
@@ -840,8 +841,8 @@ async def _ejecutar(t: Turno, nombre: str, e: dict[str, Any]) -> Any:
         if not nombre_cliente:
             return {
                 "error": (
-                    "Falta a nombre de quién va el pedido. Pregúntaselo («¿A nombre de quién "
-                    "dejo el pedido?»), junto con lo que falte. Si ya lo dijo antes o está en su "
+                    "Falta el nombre del cliente. Pregúntaselo («¿Cuál es su nombre?»): es solo "
+                    "para el pedido, no va en la tarjeta. Si ya lo dijo antes o está en su "
                     "memoria, pásalo tal cual. No lo inventes."
                 )
             }

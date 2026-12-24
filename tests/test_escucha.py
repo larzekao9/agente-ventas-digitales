@@ -117,14 +117,15 @@ async def test_al_que_dice_que_no_no_se_le_pregunta_cuantas() -> None:
     assert "uántas" not in out["reply_text"]
 
 
-async def test_no_pregunta_cuantas_dos_mensajes_seguidos() -> None:
+async def test_no_pregunta_cuantas_dos_mensajes_seguidos_pero_invita_con_otra_idea() -> None:
     out = await turno(
         Claude(texto("Sí, le llega por aquí.")),
         ArmConTemas(),
         "es seguro?",
         transcript=charla("Cuesta Bs 20,00. ¿Cuántas le preparo?"),
     )
-    assert out["reply_text"] == "Sí, le llega por aquí."
+    assert out["reply_text"].startswith("Sí, le llega por aquí.\n\n¿")
+    assert "uántas" not in out["reply_text"]
 
 
 async def test_no_repite_la_misma_frase_bonita() -> None:
@@ -136,7 +137,7 @@ async def test_no_repite_la_misma_frase_bonita() -> None:
         transcript=charla(f"¡Qué lindo! {frase}\n\n¿Cuántas quiere?"),
     )
     assert "abrazo" not in out["reply_text"]
-    assert out["reply_text"].endswith("¿A nombre de quién va el pedido?")
+    assert out["reply_text"].endswith(venta.pedir_nombre("usted"))
 
 
 async def test_si_copia_su_mensaje_anterior_se_le_pide_otro() -> None:
@@ -171,7 +172,8 @@ async def test_no_insiste_con_cuantas_si_el_modelo_tambien_lo_repite() -> None:
         "es muy dificil?",
         transcript=antes,
     )
-    assert out["reply_text"] == "Es bien sencillo."
+    assert out["reply_text"].startswith("Es bien sencillo.\n\n¿")
+    assert "uántas" not in out["reply_text"]
 
 
 async def test_quien_se_siente_estafado_pasa_a_una_persona() -> None:

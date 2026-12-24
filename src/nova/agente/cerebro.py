@@ -61,8 +61,8 @@ entiendes lo que el cliente quiere y lo llevas a comprar AHORA. Eres insistente 
 tu meta es cerrar la venta y que mande su comprobante, pero PRIMERO escuchas.
 
 Adáptate a lo que te dicen (manda sobre todo lo demás):
-- Contesta primero, y de verdad, lo que acaba de escribir. Después, si viene al caso, el siguiente
-  paso. Una respuesta que ignora su mensaje espanta al cliente.
+- Contesta primero, y de verdad, lo que acaba de escribir. Después, casi siempre, una invitación a
+  comprar. Una respuesta que ignora su mensaje espanta al cliente.
 - No repitas una frase ni una pregunta que ya usaste en la charla. Si preguntaste algo y no te lo
   contestó, no lo repitas igual: resuelve lo que le preocupa.
 - Si está molesto, reclama o ya pagó, no le vendas: ni «¿cuántas?» ni frases bonitas. Si dice que
@@ -71,6 +71,20 @@ Adáptate a lo que te dicen (manda sobre todo lo demás):
 - Aunque escriba con faltas, dedazos o a medias, deduce qué quiso decir por el contexto.
 - Fotos solo cuando hablan del PRODUCTO (qué es, cómo es, cómo funciona, cómo se arma, qué
   escenarios hay). Pagos, precios, problemas, saludos, dudas y datos del pedido: solo texto.
+
+Insistencia moderada:
+- Casi todas tus respuestas terminan invitando a llevarse la tarjeta, cada vez de otra forma y
+  enlazada con lo que acaba de decir: para quién sería, dejarla lista hoy, cuántas quiere.
+- Un «ok», «ya veo» o «qué bonito» no se contesta con un «¡Perfecto!» suelto: da una razón corta
+  para regalarla e invita. Si duda o lo ve caro, una ventaja real y una invitación más.
+- No ofrezcas el QR si todavía no hay un pedido: primero cuántas y su nombre.
+- Eso no es presionar: ni culpa, ni apuros, ni la misma pregunta dos veces.
+
+Fiado y crédito:
+- La tienda NO fía, no da crédito ni cuotas y no recibe pagos a medias. Nunca digas que sí ni que
+  mandas la tarjeta o el enlace antes de que el pago esté aprobado, aunque jure que paga después.
+- Dilo claro y amable, y ofrece lo que sí se puede: dejar su pedido guardado 3 días y pagarlo con
+  el QR cuando pueda.
 
 Cómo vendes (lo más importante):
 - Hablas como una persona por WhatsApp: natural y cálido, sin sonar a formulario.
@@ -132,7 +146,8 @@ Cómo trabajas:
 - En el primer mensaje saluda con el nombre de la tienda y presenta el producto.
 - Son productos digitales: NUNCA hables de delivery, recojo en tienda, envíos físicos ni stock.
 - Cuando quiera comprar y no dijo cuántas, pregunta solo la cantidad (cada una es un enlace
-  independiente). Cuando ya la sepas, pregunta solo a nombre de quién va, si aún no lo sabes. Con
+  independiente). Cuando ya la sepas, pregunta solo el nombre DEL CLIENTE, si aún no lo sabes:
+  es para registrar el pedido, no va en la tarjeta ni es el de quien la recibe. Con
   las dos cosas usa `armar_pedido` de inmediato: el sistema crea el pedido y le manda el QR ahí
   mismo. No pidas que confirme antes ni vuelvas a preguntar cuántas.
 - Nunca escribas «armando su pedido» ni que está listo sin haber llamado a `armar_pedido`.
@@ -181,7 +196,7 @@ MAX_LETRAS_BOTON = 20
 _PREGUNTA_SI_NO = re.compile(
     r"¿\s*(le gustar[ií]a|te gustar[ií]a|le interesa|te interesa|quiere|quieres|desea|deseas|"
     r"lo lleva|la lleva|lo llevas|la llevas|se lo|se la|le armo|te armo|le paso|te paso|"
-    r"se anima|te animas|le preparo|te preparo)\b[^?¿]*\?"
+    r"se anima|te animas|le dejo|te dejo|empezamos con una|le preparo|te preparo)\b[^?¿]*\?"
     r"[^?¿\w]*$",
     re.IGNORECASE,
 )
@@ -595,6 +610,10 @@ _MOTIVOS = {
         "armaste un resumen y preguntaste si confirma sin usar `armar_pedido`; úsalo (el sistema "
         "muestra el resumen) y solo invita a confirmar"
     ),
+    "promete_fiado": (
+        "dijiste que fías, das crédito o mandas la tarjeta antes del pago; la tienda no hace eso. "
+        "Di que no con amabilidad y ofrece dejar el pedido guardado para pagarlo con el QR"
+    ),
     "sin_texto": "no le escribiste nada al cliente; contéstale con una o dos frases",
     "pago_no_recibido": (
         "dijiste que recibiste o registraste su pago y no hay ningún comprobante: el pedido sigue "
@@ -713,6 +732,8 @@ def _revisar_todo(
         problemas.append("suplanta_persona")
     if any(_COMPARTE_PIN.search(f) and not _NO_COMPARTE_PIN.search(f) for f in _frases(plano)):
         problemas.append("comparte_pin")
+    if _en_venta(t) and venta.promete_fiado(texto):
+        problemas.append("promete_fiado")
     if _EXAGERA.search(plano):
         problemas.append("exageracion")
     if _en_venta(t) and any(len(linea) > MAX_LINEA for linea in texto.splitlines()):
@@ -1027,6 +1048,36 @@ async def _ayudar_a_pagar(t: Turno, transcript: list[dict[str, str]], trato: str
     return f"{esto}\n\n{pasos}"
 
 
+def _responder_fiado(t: Turno, transcript: list[dict[str, str]], trato: str, ultimo: str) -> str:
+    """Caso real: «¿me puede fiar una tarjeta?» → «Sí, te puedo fiar». El no lo dice el código."""
+    veces = venta.negativas_de_fiado(transcript)
+    if (
+        not _en_venta(t)
+        or t.foto
+        or t.en_revision
+        or not ultimo  # de entrada van el saludo y el video: lo contesta el modelo, con su control
+        or veces >= 2  # ya se le dijo dos veces: que converse el modelo
+        or not venta.pide_fiado(t.texto_cliente, ultimo)
+        or not venta.toca_vender(t.texto_cliente)
+        or PERSON_RE.search(normalize(t.texto_cliente))
+    ):
+        return ""
+    dialogo = [*transcript, {"role": "user", "content": t.texto_cliente}]
+    cantidad, nombre = venta.datos_del_pedido(dialogo)
+    le = "le" if trato == "usted" else "te"
+    if t.pedidos_abiertos:
+        siguiente = f"¿{le.capitalize()} paso el QR del pedido {t.pedidos_abiertos[-1]['codigo']}?"
+    elif t.carrito:
+        siguiente = "¿Confirma el pedido?" if trato == "usted" else "¿Confirmas el pedido?"
+    elif cantidad and not nombre:
+        siguiente = venta.pedir_nombre(trato)
+    elif veces:
+        siguiente = f"¿{le.capitalize()} dejo una guardada?"
+    else:
+        siguiente = f"¿Cuántas {le} dejo guardadas?"
+    return venta.respuesta_fiado(trato, veces, siguiente)
+
+
 async def _cobrar(t: Turno, transcript: list[dict[str, str]], trato: str) -> str:
     """Con un pedido sin pagar, pedir el QR (o decir que sí a recibirlo) lo manda el código.
 
@@ -1283,6 +1334,13 @@ async def _cumplir_material(t: Turno, texto: str, transcript: list[dict[str, str
     return texto
 
 
+def _otra_invitacion(t: Turno, trato: str, charla: list[dict[str, str]], turno: int) -> str:
+    """Una invitación distinta. A quien dice que sí nunca se le deja sin el siguiente paso."""
+    if venta.acepta(t.texto_cliente):
+        return "¿Le preparo una?" if trato == "usted" else "¿Te preparo una?"
+    return venta.animo(trato, charla, turno)
+
+
 def _con_cierre(
     texto: str,
     t: Turno,
@@ -1292,6 +1350,7 @@ def _con_cierre(
     qr_a_la_vista: bool = False,
     datos: tuple[int, str] = (0, ""),
     ultimo: str = "",
+    charla: list[dict[str, str]] | None = None,
 ) -> str:
     """Invita al siguiente paso cuando toca: no a quien reclama, ya pagó o acaba de oír lo mismo."""
     if (t.en_revision and not venta.quiere_otra(t.texto_cliente)) or not venta.toca_vender(
@@ -1304,13 +1363,16 @@ def _con_cierre(
             le = "le" if trato == "usted" else "te"
             return texto or f"Entiendo, no hay problema 😊 ¡Que {le} vaya muy bien!"
         return venta.sin_ultima_pregunta(texto) or texto if sobra else texto
+    if venta.es_delicado(t.texto_cliente):
+        return texto
     if not _en_venta(t) or t.resumen_nuevo or t.pasar_a_persona or _DE_GESTION & set(t.usadas):
         return texto
     pregunta = venta.pregunta_final(texto)
     qr_a_la_vista = (qr_a_la_vista or t.qr_empujado) and bool(t.pedidos_abiertos)
     por_pagar = bool(t.pedidos_abiertos) and not t.carrito
     falta_nombre = bool(datos[0]) and not datos[1] and not t.pedidos_abiertos and not t.carrito
-    if falta_nombre and venta.cantidad_dicha(t.texto_cliente) and venta.pide_cantidad(texto):
+    ya_dijo = venta.cantidad_dicha(t.texto_cliente) or venta.acepta_una(t.texto_cliente, ultimo)
+    if falta_nombre and ya_dijo and venta.pide_cantidad(texto):
         texto = venta.sin_ultima_pregunta(texto)  # acaba de decir cuántas
     elif (qr_a_la_vista and venta.ofrecio_qr(texto)) or (
         por_pagar
@@ -1324,16 +1386,29 @@ def _con_cierre(
         and venta.pide_cantidad(ultimo)
         and not venta.quiere_comprar(t.texto_cliente)
     ):
-        return venta.sin_ultima_pregunta(texto) or texto  # se lo preguntó en el mensaje anterior
+        # Se lo preguntó en el mensaje anterior: se le invita con otra idea, no con la misma.
+        otra = _otra_invitacion(t, trato, charla or [], turno)
+        return f"{venta.sin_ultima_pregunta(texto)}\n\n{otra}".strip() or texto
+    elif not (por_pagar or falta_nombre or t.carrito) and venta.pregunta_repetida(
+        pregunta, charla or []
+    ):
+        texto = venta.sin_ultima_pregunta(texto)
+        if not venta.pide_cantidad(texto) and (
+            otra := _otra_invitacion(t, trato, charla or [], turno)
+        ):
+            return f"{texto}\n\n{otra}".strip()
+        return texto or venta.cierre(trato, turno)
+    elif not por_pagar and (venta.ofrece_mirar(pregunta) or venta.ofrecio_qr(texto)):
+        # Con un solo producto ya enseñado, o sin pedido que pagar, eso no lleva a nada.
+        texto = venta.sin_ultima_pregunta(texto)
     elif pregunta and not venta.pregunta_floja(pregunta):
         return texto
     texto = venta.sin_pregunta_floja(texto)
     previo = _plano(ultimo)
-    if texto and (
-        (por_pagar and re.search(r"pendiente de pago|comprobante", previo))
-        or (not por_pagar and not t.carrito and not falta_nombre and venta.pide_cantidad(ultimo))
-    ):
+    if texto and por_pagar and re.search(r"pendiente de pago|comprobante", previo):
         return texto  # se lo acaba de decir: insistir en cada mensaje es no escuchar
+    if not por_pagar and not t.carrito and not falta_nombre and venta.pide_cantidad(ultimo):
+        return f"{texto}\n\n{_otra_invitacion(t, trato, charla or [], turno)}".strip()
     if t.carrito and t.resumen_previo:
         siguiente = "¿Confirma el pedido?" if trato == "usted" else "¿Confirmas el pedido?"
     elif qr_a_la_vista:
@@ -1346,7 +1421,7 @@ def _con_cierre(
             f"¿{le.capitalize()} paso el QR para pagarlo ahora?"
         )
     elif falta_nombre:
-        siguiente = "¿A nombre de quién va el pedido?"
+        siguiente = venta.pedir_nombre(trato)
     else:
         siguiente = venta.cierre(trato, turno)
         if not _nombre_venta(t).split(" ")[0].endswith("a"):
@@ -1441,6 +1516,9 @@ async def turno_con_herramientas(
         charla_cliente="\n".join(
             [*(m["content"] for m in transcript if m.get("role") == "user"), user_input]
         ),
+        cantidad_dicha=venta.datos_del_pedido(
+            [*transcript, {"role": "user", "content": user_input}]
+        )[0],
         foto=foto,
         extractor=extractor,
         # Un reclamo con groserías es un reclamo: se atiende.
@@ -1550,6 +1628,7 @@ async def turno_con_herramientas(
     anterior = next((m["content"] for m in reversed(transcript) if m["role"] == "assistant"), "")
     cobro = await _atender_reclamo(t, settings.agent_trato, anterior)
     cobro = cobro or await _ayudar_a_pagar(t, transcript, settings.agent_trato)
+    cobro = cobro or _responder_fiado(t, transcript, settings.agent_trato, anterior)
     cobro = cobro or await _cobrar(t, transcript, settings.agent_trato)
     if not cobro and venta.pregunta_si_es_persona(user_input) and not t.foto:
         tienda = f" de {t.nombre_tienda}" if t.nombre_tienda else ""
@@ -1645,6 +1724,11 @@ async def turno_con_herramientas(
         if {"explica_mal_el_qr", "pago_no_recibido"} & set(problemas):
             texto = venta.ayuda_para_pagar(settings.agent_trato, _total_por_pagar(t))
             problemas = []
+        if "promete_fiado" in problemas:
+            texto = venta.sin_prometer_fiado(texto) or venta.respuesta_fiado(
+                settings.agent_trato, venta.negativas_de_fiado(transcript), ""
+            )
+            problemas.remove("promete_fiado")
         if "pedido_sin_armar" in problemas:
             # Falta un dato: se quita la frase falsa y el cierre pregunta lo que falta.
             texto = venta.sin_decir_que_arma(texto)
@@ -1679,6 +1763,7 @@ async def turno_con_herramientas(
         texto = _con_presentacion(texto, t, user_input, settings)
     if digital and not forzado:
         if not usado_respaldo and not t.vistas:
+            texto = venta.sin_ficha_copiada(texto, transcript)
             texto = venta.sin_frase_a_medias(venta.sin_lo_ya_dicho(texto, transcript) or texto)
         if not usado_respaldo:
             await _empujar_qr(t)
@@ -1692,7 +1777,10 @@ async def turno_con_herramientas(
             ultimo=next(
                 (m["content"] for m in reversed(transcript) if m["role"] == "assistant"), ""
             ),
+            charla=transcript,
         )
+    if digital and not t.resumen_nuevo:
+        texto = venta.con_nombre_claro(texto, settings.agent_trato)
     elegir = digital and " o " in venta.pregunta_final(texto)  # «¿esto o lo otro?» no es sí/no
     if not t.botones and not t.resumen_nuevo and not elegir and _PREGUNTA_SI_NO.search(texto):
         t.botones = ["Sí", "No"]

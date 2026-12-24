@@ -57,13 +57,43 @@ _CIERRES = {
 }
 
 
+# Invitaciones para cuando ya se le preguntó cuántas quiere: se insiste, pero con otra idea.
+_ANIMOS = {
+    "usted": (
+        "¿Le preparo una para esa persona especial?",
+        "¿A quién le gustaría sorprender?",
+        "¿Se anima a dejar la suya lista hoy?",
+        "¿Empezamos con una?",
+    ),
+    "tu": (
+        "¿Te preparo una para esa persona especial?",
+        "¿A quién te gustaría sorprender?",
+        "¿Te animas a dejar la tuya lista hoy?",
+        "¿Empezamos con una?",
+    ),
+}
+_PARA_QUIEN = re.compile(r"\b(para|a) quien\b|\bquien (la|lo) (va a )?recib\w*")
+_YA_DIJO_QUIEN = re.compile(
+    r"\bpara (mis?|un[ao]?|el|la|los|las) (?!tarjeta|celular|navidad|pag)\w+|\bmi (mama|papa|"
+    r"espos[oa]|novi[oa]|hij[oa]|herman[oa]|amig[oa]|abuel[oa]|pareja)\b"
+)
+SEGUIDAS = 3  # tras tantas invitaciones seguidas, un mensaje descansa
+
+
 def plano(texto: str) -> str:
     sin_tildes = unicodedata.normalize("NFKD", texto.lower())
     return "".join(c for c in sin_tildes if not unicodedata.combining(c))
 
 
+# «Ya entonces nada», «mejor no», «déjelo así»: se baja, aunque no diga «no quiero».
+_SE_BAJA = re.compile(
+    r"\b(entonces|mejor|ya) (nada|no)\b\W*$|\b(dej[ea]l[oa]|olvid[ea]l[oa])\b( asi| nomas)?\W*$"
+)
+
+
 def toca_vender(texto_cliente: str) -> bool:
-    return not _NO_VENDER.search(plano(texto_cliente))
+    p = plano(texto_cliente)
+    return not (_NO_VENDER.search(p) or _SE_BAJA.search(p))
 
 
 _PIDE_PAGAR = re.compile(
@@ -78,6 +108,94 @@ _NO_PIDE_PAGAR = re.compile(
     r"por ?que|comprobante|cancel\w*|no (quiero|puedo|voy|deseo|me)|efectivo|tarjeta de "
     r"(credito|debito)|vencid\w*|otr[oa] qr)\b"
 )
+# Fiado, crédito, cuotas o recibir antes de pagar: la respuesta la decide el código, no el modelo.
+_PIDE_FIADO = re.compile(
+    r"\bfi(a|as|an|ar|ame|arme|arnos|aria|arias|arian|ado|ada|ados|adas|e|en|eme|enme)\b|"
+    r"(?<!tarjeta de )(?<!tarjetas de )\bcreditos?\b|\bcuotas?\b|\ba plazos?\b|"
+    r"\bla mitad\b[^\n]{0,30}\b(ahora|hoy|despues|luego|manana|primero)\b|\bmitad y mitad\b|"
+    r"\b(mand|envi|pas|deme|dame|prepar|hag)\w*\b[^\n]{0,45}\b(despues|luego|manana|mas tarde)\b"
+    r"[^\n]{0,12}\b(pago|pagar\w*|deposito|transfiero)\b|"
+    r"\bpag\w+ (contra ?entrega|(al|cuando|despues de)\b[^\n]{0,12}"
+    r"\b(recib\w*|llegu?\w*|entreg\w*|teng\w*))"
+)
+_NO_PIDE_FIADO = re.compile(
+    r"\b(de fiar|me fio|fiar(me)? de|qr|cuenta|ya (le |lo |la )?(pague|deposite|transferi))\b"
+)
+_RUEGA = re.compile(
+    r"\b(jur\w*|prometo|palabra|segur[oa]|porfa\w*|por favor|no sea\w* mal\w*|mal[ao]|ande|"
+    r"confi\w*|cobro|(le|te|lo|la) pag(o|are|aria)|pago (manana|despues|luego|el))\b"
+)
+_NIEGA_FIADO = re.compile(r"\bno fiamos\b|\bantes del pago no\b")
+_HABLA_DE_FIADO = re.compile(r"\b(fi(o|ar\w*|amos|ado|ada)|credito|cuotas?)\b")
+_NEGADO = re.compile(r"\b(no|ni|nunca|sin|tampoco)\b")
+_ENTREGA_YA = re.compile(
+    r"\b(te|le) (la|lo|las|los) (envio|mando|paso)\b[^.?!\n]{0,12}\b(ahora|ya|primero|enseguida)\b|"
+    r"\b(te|le) (envio|mando|paso) (ya |ahora )?(la|el|las|los|su|tu) (tarjetas?|enlaces?|links?)\b"
+)
+_CON_CONDICION = re.compile(
+    r"\b(cuando|apenas|al|(despues|luego) (de|del|que)|una vez|aprueb\w*|aprobad\w*|demo|muestra|"
+    r"qr|fotos?|video)\b"
+)
+
+
+def pide_fiado(texto_cliente: str, ultimo_mensaje: str = "") -> bool:
+    """«¿Me puede fiar?», «mándemela y después le pago», o insiste tras decirle que no."""
+    p = plano(texto_cliente)
+    if _NO_PIDE_FIADO.search(p):
+        return False
+    if _PIDE_FIADO.search(p):
+        return True
+    insiste = _NIEGA_FIADO.search(plano(ultimo_mensaje)) and _RUEGA.search(p)
+    return bool(insiste) and not cantidad_dicha(texto_cliente)
+
+
+def negativas_de_fiado(charla: list[dict[str, str]]) -> int:
+    dichos = [plano(m["content"]) for m in charla if m.get("role") == "assistant"]
+    return sum(1 for d in dichos if _NIEGA_FIADO.search(d))
+
+
+def respuesta_fiado(trato: str, veces: int, siguiente: str) -> str:
+    """Un no claro y amable, con la salida que sí existe: guardar el pedido y pagarlo después."""
+    usted = trato == "usted"
+    if veces == 0:
+        texto = (
+            "Por ahora no fiamos ni damos crédito 🙏 Primero se paga con el QR y, apenas una "
+            f"persona lo aprueba, *{'le' if usted else 'te'} llega todo por este chat*.\n\n"
+            f"Eso sí: {'le' if usted else 'te'} puedo dejar el pedido guardado *3 días* para que "
+            f"{'lo pague cuando pueda' if usted else 'lo pagues cuando puedas'}."
+        )
+    else:
+        texto = (
+            f"{'Le' if usted else 'Te'} entiendo 😊 Pero no manejamos crédito ni cuotas, y antes "
+            f"del pago no puedo enviarla.\n\nLo que sí: {'su' if usted else 'tu'} pedido queda "
+            "guardado *3 días*: "
+            f"{'lo paga' if usted else 'lo pagas'} con calma y ahí mismo la recibe"
+            f"{'' if usted else 's'}."
+        )
+    return f"{texto}\n\n{siguiente}".strip()
+
+
+def _da_fiado(oracion: str) -> bool:
+    p = plano(oracion)
+    if "?" in p or "tarjeta de credito" in p:
+        return False
+    if _HABLA_DE_FIADO.search(p) and not _NEGADO.search(p):
+        return True
+    return bool(_ENTREGA_YA.search(p)) and not (_NEGADO.search(p) or _CON_CONDICION.search(p))
+
+
+def promete_fiado(texto: str) -> bool:
+    """«Sí, le puedo fiar», «Te la envío ahora»: algo que la tienda no hace."""
+    return any(_da_fiado(o) for o in _oraciones(texto))
+
+
+def sin_prometer_fiado(texto: str) -> str:
+    for o in _oraciones(texto):
+        if _da_fiado(o):
+            texto = texto.replace(o, "", 1)
+    return re.sub(r"\n{3,}", "\n\n", texto).strip()
+
+
 _OFRECE_QR = re.compile(r"\b(paso|pase|envi\w+|mand\w+|pagar\w*)\b[^?]*\bqr\b|\bqr\b[^?]*\bpag\w+")
 _BLOQUE_QR = re.compile(
     r"\bqr de esta imagen\b|\bguarde este qr\b|\bqr para pagar el pedido\b|\bcomo pagar\*"
@@ -343,7 +461,7 @@ def solo_pide_info(texto_cliente: str) -> bool:
 
 
 def dice_que_no(texto_cliente: str) -> bool:
-    return bool(
+    return bool(_SE_BAJA.search(plano(texto_cliente))) or bool(
         re.search(
             r"\bno,? gracias\b|\bno (lo |la |las )?(quiero|deseo)\b|\bno me interesa\b|"
             r"^\W*(no|nada|ningun[oa])\b\W*$",
@@ -620,6 +738,61 @@ def cierre(trato: str, turno: int) -> str:
     return opciones[turno % len(opciones)]
 
 
+def animo(trato: str, charla: list[dict[str, str]], turno: int) -> str:
+    """La siguiente invitación que no usó hace poco; vacía si ya insistió bastante seguido."""
+    dichos = [m["content"] for m in charla if m.get("role") == "assistant"]
+    if len(dichos) >= SEGUIDAS and all(pregunta_final(d) for d in dichos[-SEGUIDAS:]):
+        return ""
+    recientes = plano("\n".join(dichos[-6:]))
+    cliente = plano("\n".join(m["content"] for m in charla if m.get("role") == "user"))
+    sabe = _YA_DIJO_QUIEN.search(cliente) or _PARA_QUIEN.search(recientes)
+    opciones = [o for o in _ANIMOS[trato] if not (sabe and _PARA_QUIEN.search(plano(o)))]
+    rotadas = [opciones[(turno + i) % len(opciones)] for i in range(len(opciones))]
+    return next((o for o in rotadas if plano(o) not in recientes), "")
+
+
+def pregunta_repetida(pregunta: str, charla: list[dict[str, str]]) -> bool:
+    """Ya la hizo hace poco, igual o con otras palabras («¿para quién va a ser?», cuatro veces)."""
+    dichos = [m for m in charla if m.get("role") == "assistant"][-4:]
+    previas = [pregunta_final(m["content"]) for m in dichos]
+    if _PARA_QUIEN.search(pregunta):
+        cliente = "\n".join(m["content"] for m in charla if m.get("role") == "user")
+        return bool(_YA_DIJO_QUIEN.search(plano(cliente))) or any(
+            _PARA_QUIEN.search(p) for p in previas
+        )
+    if _NOMBRE.search(pregunta):
+        return any(_NOMBRE.search(p) for p in previas)
+    return bool(pregunta) and pregunta in previas
+
+
+_OFRECE_MIRAR = re.compile(
+    r"\b(quier\w*|quer\w*|gustaria|desea\w*) (ver|conocer|mirar)\b|\bque (te|le) gustaria\b|"
+    r"\bque (te|le) interesa\b|\bque (necesita|buscaba|busca)s?\b|"
+    r"\bque (anda\w*|esta\w*) buscando\b|\bbusca\w* algo\b"
+)
+
+
+def ofrece_mirar(pregunta: str) -> bool:
+    """«¿Qué te gustaría ver hoy?»: con un solo producto ya enseñado, no lleva a comprar."""
+    return bool(_OFRECE_MIRAR.search(pregunta))
+
+
+def sin_ficha_copiada(texto: str, charla: list[dict[str, str]]) -> str:
+    """El modelo a veces vuelve a pegar la ficha (🎁 nombre, 💰 precio) que ya mandó el sistema."""
+    dichas = {
+        linea.strip()
+        for m in charla
+        if m.get("role") == "assistant"
+        for linea in m["content"].split("\n")
+    }
+    quedan = [
+        linea
+        for linea in texto.split("\n")
+        if not (linea.strip()[:1] in ("🎁", "💰", "👀") and linea.strip() in dichas)
+    ]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(quedan)).strip() or texto
+
+
 _FLOJA = re.compile(
     r"\b(que (le|te) parece|en que (mas )?(puedo|le|te)|algo mas|alguna (otra )?(duda|pregunta)|"
     r"(se|te) l[ao]s? (mando|envio|muestro|paso|comparto|dejo)|"
@@ -637,8 +810,32 @@ def sin_pregunta_floja(texto: str) -> str:
     return sin_ultima_pregunta(texto) if pregunta_floja(pregunta_final(texto)) else texto
 
 
+PIDE_NOMBRE = "¿Cuál es su nombre?"
+_SOLO_ES_DEL_PEDIDO = {
+    "usted": "_Es solo para registrar el pedido. En la tarjeta usted escribe lo que quiera._",
+    "tu": "_Es solo para registrar el pedido. En la tarjeta tú escribes lo que quieras._",
+}
+
+
+def pedir_nombre(trato: str) -> str:
+    """Siempre igual y con su para qué. Caso real: «así queda registrado para quien la va a
+    recibir» → el cliente dio el nombre de su hermana."""
+    pregunta = PIDE_NOMBRE if trato == "usted" else "¿Cuál es tu nombre?"
+    return f"{pregunta}\n{_SOLO_ES_DEL_PEDIDO[trato]}"
+
+
+def con_nombre_claro(texto: str, trato: str) -> str:
+    """La pregunta del nombre la escribe el código, con lo que el modelo le haya agregado fuera."""
+    if not pide_nombre(texto):
+        return texto
+    antes = texto.rpartition(_PREGUNTA.findall(texto)[-1])[0]
+    # Lo que explicaba el nombre junto a la pregunta también se va: puede decir algo falso.
+    antes = "\n".join(x for x in antes.split("\n") if not re.search(r"\bnombre\b", plano(x)))
+    return f"{antes.rstrip(' •¿')}\n\n{pedir_nombre(trato)}".strip()
+
+
 def pide_cantidad(texto: str) -> bool:
-    return bool(re.search(r"\bcuant[ao]s\b", pregunta_final(texto)))
+    return bool(re.search(r"\bcuant[ao]s\b|\bque cantidad\b", pregunta_final(texto)))
 
 
 def pide_nombre(texto: str) -> bool:
@@ -660,6 +857,7 @@ _QUIERO_CANTIDAD = re.compile(
     rf"\b(quiero|quisiera|deme|dame|necesito|llevo) (solo )?{_NUMERO}\b"
     r"(?= tarjetas?\b| para\b|\W*$|\s*[,.\n])"
 )
+_FIEME_CANTIDAD = re.compile(rf"\b(fiar|fiarme|fias?|fie|fi[ae]me) {_NUMERO}\b")
 # El nombre que irá escrito en la tarjeta no es el del pedido.
 _NOMBRE_EN_LA_TARJETA = re.compile(
     r"\bnombre\b[^?\n]{0,30}\b(en|llev\w*|pon\w*|escrib\w*)\b[^?\n]{0,20}\b(tarjeta|carta|sobre)\b"
@@ -675,6 +873,7 @@ _DICE_QUE_ARMA = re.compile(
     r"\b(armo|preparo|registro|creo|genero)\b (ya |ahora )?(el|su|tu) pedido\b|"
     r"\b(voy|vamos|procedo) a (armar|preparar|registrar|crear|generar)(le|te)? (ya |ahora )?"
     r"(el|su|tu) pedido\b|"
+    r"\btarjetas?\b[^.?!\n]{0,40}\b(esta|estan|quedo|quedaron) (armad|registrad|cread)as?\b|"
     r"\bya (arme|registre|cree|prepare)\b[^.?!\n]{0,20}\bpedido\b|"
     r"\bpedido\b[^.?!\n]{0,20}\b(quedo|esta|queda) (armado|registrado|creado|listo|hecho)\b"
 )
@@ -684,7 +883,7 @@ _PEDIDO_HECHO = re.compile(r"\bpedido p-\d+ registrado\b")
 def cantidad_dicha(texto_cliente: str) -> int:
     """«4», «Quiero 2», «cuatro por favor». Cero si no dice claramente cuántas."""
     p = plano(texto_cliente).strip()
-    m = _SOLO_CANTIDAD.search(p) or _QUIERO_CANTIDAD.search(p)
+    m = _SOLO_CANTIDAD.search(p) or _QUIERO_CANTIDAD.search(p) or _FIEME_CANTIDAD.search(p)
     if not m:
         return 0
     crudo = next(g for g in m.groups() if g and (g.isdigit() or g in _NUMEROS))
@@ -700,17 +899,35 @@ def parece_nombre(texto_cliente: str) -> bool:
     )
 
 
+_ACEPTA = re.compile(
+    r"^\W*((si|claro|dale|ya|ok|okey|bueno|por favor|porfa|porfavor|una|esta bien)\b\W*){1,4}$"
+)
+
+
+def acepta(texto_cliente: str) -> bool:
+    """«Sí», «ya, dale», «ok»; «ah ya» y «mm ok» solo son un comentario."""
+    return bool(_ACEPTA.search(plano(texto_cliente)))
+
+
+def acepta_una(texto_cliente: str, ultimo_mensaje: str) -> bool:
+    """«¿Le preparo una?» → «Sí»: quiere una."""
+    return bool(
+        re.search(r"\b(preparo|dejo|empezamos con) una\b", pregunta_final(ultimo_mensaje))
+        and acepta(texto_cliente)
+    )
+
+
 def datos_del_pedido(charla: list[dict[str, str]]) -> tuple[int, str]:
     """Cuántas quiere y a nombre de quién, si ya lo dijo desde su último pedido."""
-    cantidad, nombre, pregunto_nombre = 0, "", False
+    cantidad, nombre, pregunto_nombre, ultimo = 0, "", False, ""
     for m in charla:
         dicho = str(m.get("content") or "")
         if m.get("role") == "assistant":
             if _PEDIDO_HECHO.search(plano(dicho).replace("*", "")):
                 cantidad = 0  # lo que pidió antes ya está en ese pedido
-            pregunto_nombre = pide_nombre(dicho)
+            pregunto_nombre, ultimo = pide_nombre(dicho), dicho
             continue
-        cantidad = cantidad_dicha(dicho) or cantidad
+        cantidad = cantidad_dicha(dicho) or (1 if acepta_una(dicho, ultimo) else cantidad)
         if pregunto_nombre and parece_nombre(dicho):
             nombre = dicho.strip(" .,;:!¡\n")
             pregunto_nombre = False
@@ -750,6 +967,7 @@ def una_sola_pregunta(texto: str, trato: str) -> str:
     for p in preguntas[1:]:
         texto = texto.replace(p, "")
     texto = texto.replace(preguntas[0], f"¿{cuantas.capitalize()} {quiere}?")
+    texto = re.sub(r"(?m)^[ \t]*\([^()\n]*\)\.?[ \t]*$", "", texto)  # la aclaración de lo quitado
     return re.sub(r"(?m)^\s*•\s*$\n?", "", re.sub(r"[ \t]{2,}", " ", texto)).strip()
 
 

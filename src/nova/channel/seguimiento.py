@@ -182,7 +182,7 @@ def redactar(
     if lead.etapa == "a_medias":
         hola = f"{hola} Retomamos {su} pedido, que quedó a un paso."
         if cantidad:
-            return f"{hola}\n\n¿A nombre de quién lo registro?", []
+            return f"{hola}\n\n{venta.pedir_nombre('usted' if usted else 'tu')}", []
         return f"{hola}\n\n¿Cuántas {le} preparo?", cuantas
     if producto is None:
         return f"{hola} ¿{le.capitalize()} quedó alguna duda? Con gusto {le} ayudo.", []

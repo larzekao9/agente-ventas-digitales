@@ -17,6 +17,7 @@ from nova.channel.kapso_parser import parse_kapso_webhook
 from nova.channel.models import ChannelSendError
 from nova.channel.recuperar import recuperar_entrantes
 from nova.config import Settings
+from nova.infra import models_gateway
 from nova.infra.db import get_db_connection
 from nova.infra.models_gateway import AnthropicGateway
 from nova.ops import salud_ia
@@ -361,3 +362,38 @@ async def test_el_gateway_se_corta_solo_y_vuelve() -> None:
         await gateway.tool_turn(system=[], messages=[], tools=[])
     assert await gateway.ping()
     await gateway.tool_turn(system=[], messages=[], tools=[])
+
+
+class DosIAs:
+    """Cuenta qué modelo se pidió; `malos` son los que no contestan."""
+
+    def __init__(self, *malos: str) -> None:
+        self.malos, self.pedidos = set(malos), list[str]()
+        self.messages = self
+
+    async def create(self, *, model: str, **_: Any) -> Any:
+        self.pedidos.append(model)
+        if model in self.malos:
+            raise anthropic.APITimeoutError(request=httpx.Request("POST", "http://x"))
+        return SimpleNamespace(de=model)
+
+    def with_options(self, **_: Any) -> Any:
+        return self
+
+
+async def test_si_cae_la_ia_principal_contesta_la_de_respaldo() -> None:
+    models_gateway.principal_sana()
+    principal, otra = AJUSTES.anthropic_model, AJUSTES.anthropic_model_respaldo
+    ias = DosIAs(principal)
+    gateway = AnthropicGateway(AJUSTES, claude=ias)  # type: ignore[arg-type]
+    pedir = {"system": [], "messages": [], "tools": []}
+    assert (await gateway.tool_turn(**pedir)).de == otra
+    assert (await gateway.tool_turn(**pedir)).de == otra
+    assert ias.pedidos == [principal, otra, otra]  # la segunda vez no se espera a la caída
+    assert await gateway.ping()  # hay quien conteste: nadie hace cola
+    models_gateway.principal_sana()
+    ias.malos.clear()
+    assert (await gateway.tool_turn(**pedir)).de == principal
+    ias.malos |= {principal, otra}
+    assert not await gateway.ping()
+    models_gateway.principal_sana()

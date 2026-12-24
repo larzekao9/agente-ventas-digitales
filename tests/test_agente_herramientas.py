@@ -1000,20 +1000,20 @@ async def _turno_sin_memoria(claude: Claude, arm: Arm, texto_cliente: str) -> di
 async def test_sin_nombre_no_se_arma_el_pedido_y_se_pregunta() -> None:
     claude = Claude(
         herramienta("armar_pedido", items=ITEMS, entrega="recojo", nombre=""),
-        texto("¿A nombre de quién dejo el pedido?"),
+        texto("¿Cuál es su nombre?"),
     )
     out = await _turno_sin_memoria(claude, Arm(), "la llave y el teflón, recojo")
-    assert "Falta a nombre de quién" in claude.resultados_de_herramientas()
+    assert "Falta el nombre del cliente" in claude.resultados_de_herramientas()
     assert not out.get("pending_cart")
 
 
 async def test_un_nombre_inventado_no_vale() -> None:
     claude = Claude(
         herramienta("armar_pedido", items=ITEMS, entrega="recojo", nombre="Juan Pérez"),
-        texto("¿A nombre de quién dejo el pedido?"),
+        texto("¿Cuál es su nombre?"),
     )
     out = await _turno_sin_memoria(claude, Arm(), "la llave y el teflón, recojo")
-    assert "Falta a nombre de quién" in claude.resultados_de_herramientas()
+    assert "Falta el nombre del cliente" in claude.resultados_de_herramientas()
     assert "Juan" not in out["reply_text"]
 
 

@@ -177,7 +177,14 @@ async def listar_conversaciones(
                             COALESCE(c.last_inbound_at, c.updated_at),
                             c.updated_at
                         )
-                    ) AS ultimo_en
+                    ) AS ultimo_en,
+                    (
+                        SELECT e.payload FROM conversation_events e
+                        WHERE e.tenant_id = c.tenant_id AND e.conversation_id = c.id
+                          AND e.kind = 'lead'
+                        ORDER BY e.id DESC
+                        LIMIT 1
+                    ) AS lead
                 FROM conversations c
                 JOIN customers cu ON cu.id = c.customer_id
                 WHERE c.tenant_id = %s
@@ -208,6 +215,7 @@ async def listar_conversaciones(
             if filtro_q not in blob:
                 continue
         ultimo_en = r.get("ultimo_en") or r.get("updated_at")
+        lead = r.get("lead") or {}
         salida.append(
             {
                 "id": str(r["id"]),
@@ -221,6 +229,8 @@ async def listar_conversaciones(
                 else str(ultimo_en or ""),
                 "ventana24hAbierta": _ventana_abierta(r.get("last_inbound_at")),
                 "motivo": r.get("motivo"),
+                "nivel": lead.get("nivel"),
+                "seguimiento": lead.get("seguimiento"),
             }
         )
     return {"conversaciones": salida}
