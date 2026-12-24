@@ -13,8 +13,9 @@ import base64
 import mimetypes
 import re
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
+import httpx
 import structlog
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, ValidationError
@@ -22,7 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from nova.channel import repository
 from nova.channel.dispatcher import dispatch_outbox_batch
 from nova.channel.kapso_adapter import KapsoAdapter
-from nova.channel.seguimiento import nota_del_lead
+from nova.channel.seguimiento import nota_del_lead, proxima_hora, recordar_ahora, silenciar
 from nova.channel.tenants import settings_for_tenant
 from nova.config import get_settings, omitir_simulados
 from nova.execution.commerce_flow import build_resource_id
@@ -39,6 +40,12 @@ router = APIRouter(prefix="/arm/bandeja", tags=["arm-bandeja"])
 
 class AccionUsuarioBody(BaseModel):
     usuario: str = Field(..., min_length=1, max_length=120)
+
+
+class RecordarBody(BaseModel):
+    usuario: str = Field(..., min_length=1, max_length=120)
+    accion: Literal["enviar", "silenciar", "reanudar"]
+    idempotencia: str = Field(default="", max_length=120)
 
 
 class ResponderBody(BaseModel):
@@ -184,7 +191,37 @@ async def listar_conversaciones(
                           AND e.kind = 'lead'
                         ORDER BY e.id DESC
                         LIMIT 1
-                    ) AS lead
+                    ) AS lead,
+                    (
+                        SELECT (e.payload->>'silenciado')::boolean FROM conversation_events e
+                        WHERE e.tenant_id = c.tenant_id AND e.conversation_id = c.id
+                          AND e.kind = 'recordatorio'
+                        ORDER BY e.id DESC
+                        LIMIT 1
+                    ) AS silenciado,
+                    (
+                        SELECT MAX(o.created_at) FROM outbox_messages o
+                        WHERE o.tenant_id = c.tenant_id AND o.conversation_id = c.id
+                          AND o.status = 'sent'
+                          AND (o.idempotency_key LIKE 'seguimiento:%%'
+                               OR o.idempotency_key LIKE 'saludo:%%')
+                    ) AS recordado_en,
+                    ARRAY(
+                        SELECT e.payload->>'codigo' FROM conversation_events e
+                        WHERE e.tenant_id = c.tenant_id AND e.conversation_id = c.id
+                          AND e.kind = 'lead' AND e.payload->>'seguimiento' = 'enviado'
+                          AND e.payload->>'codigo' <> ''
+                    ) AS pedidos_recordados,
+                    (
+                        SELECT MAX(i.id) FROM inbox_messages i
+                        WHERE i.tenant_id = c.tenant_id AND i.conversation_id = c.id
+                    ) AS ultimo_id,
+                    EXISTS (
+                        SELECT 1 FROM outbox_messages o
+                        WHERE o.tenant_id = c.tenant_id AND o.conversation_id = c.id
+                          AND o.author_role = 'human'
+                          AND o.created_at > c.last_inbound_at - interval '1 day'
+                    ) AS le_escribio_persona
                 FROM conversations c
                 JOIN customers cu ON cu.id = c.customer_id
                 WHERE c.tenant_id = %s
@@ -216,6 +253,14 @@ async def listar_conversaciones(
                 continue
         ultimo_en = r.get("ultimo_en") or r.get("updated_at")
         lead = r.get("lead") or {}
+        proximo = None
+        if est == "agente" and r.get("last_inbound_at") and not r.get("le_escribio_persona"):
+            proximo = proxima_hora(
+                settings,
+                ultimo_cliente=r["last_inbound_at"],
+                lead=lead,
+                ultimo=r.get("ultimo_id"),
+            )
         salida.append(
             {
                 "id": str(r["id"]),
@@ -231,6 +276,14 @@ async def listar_conversaciones(
                 "motivo": r.get("motivo"),
                 "nivel": lead.get("nivel"),
                 "seguimiento": lead.get("seguimiento"),
+                "resumen": lead.get("motivo"),
+                "recordatorio": {
+                    "enviadoEn": r["recordado_en"].isoformat() if r.get("recordado_en") else None,
+                    # La hora vale para uno nuevo: si ya tuvo el suyo, el panel no la muestra.
+                    "proximoEn": proximo.isoformat() if proximo else None,
+                    "pedidos": r.get("pedidos_recordados") or [],
+                    "silenciado": bool(r.get("silenciado")),
+                },
             }
         )
     return {"conversaciones": salida}
@@ -520,6 +573,53 @@ async def olvidar_conversacion_cliente(conv_id: int, request: Request) -> dict[s
             )
         await conn.commit()
     return {"ok": True, **borrados}
+
+
+_NO_SE_ENVIO = {
+    "ocupado": "Ahora no se puede: el cliente está conversando, lo atiende una persona o "
+    "pasaron las 24 horas de WhatsApp.",
+    "apagado": "El agente está en pausa.",
+    "no": "No se envió: este cliente ya compró, dijo que no o su pago está en revisión.",
+}
+
+
+@router.post("/conversaciones/{conv_id}/recordatorio")
+async def recordatorio_a_mano(conv_id: int, request: Request) -> dict[str, Any]:
+    """«Enviar ahora», «No recordar» y «Volver a recordar» del panel."""
+    tenant_id, raw_body = await _verificar_peticion(request)
+    body = _leer(RecordarBody, raw_body)
+    settings = get_settings()
+    if body.accion != "enviar":
+        async with get_db_connection(settings, register_pgvector=False) as conn:
+            if not await silenciar(
+                conn,
+                tenant_id=tenant_id,
+                conversation_id=conv_id,
+                silenciado=body.accion == "silenciar",
+                usuario=body.usuario.strip(),
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Conversación no encontrada"
+                )
+            await conn.commit()
+        return {"ok": True, "silenciado": body.accion == "silenciar"}
+    if not body.idempotencia.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Datos inválidos"
+        )
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as http:
+            hecho = await recordar_ahora(
+                settings,
+                tenant_id=tenant_id,
+                conversation_id=conv_id,
+                idempotencia=body.idempotencia.strip(),
+                http=http,
+            )
+    except Exception as exc:  # noqa: BLE001 - la persona lo ve y decide si reintenta
+        logger.warning("recordatorio_a_mano_fallo", conversation=conv_id, error=str(exc)[:200])
+        return {"ok": False, "mensaje": "No se pudo enviar. Prueba otra vez en un momento."}
+    return {"ok": hecho == "enviado", "mensaje": _NO_SE_ENVIO.get(hecho, "")}
 
 
 @router.post("/conversaciones/{conv_id}/responder")

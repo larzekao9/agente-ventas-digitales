@@ -46,6 +46,7 @@ from nova.security.pii import mask_pii
 logger = structlog.get_logger(__name__)
 
 KIND = "lead"
+KIND_PAUSA = "recordatorio"  # una persona pidió no recordarle más (o volver a hacerlo)
 CADA_SEGUNDOS = 300
 POR_VUELTA = 10
 # Con tantos chats que empiezan con el mismo texto exacto, ese texto es el del anuncio.
@@ -55,6 +56,8 @@ ZONA = ZoneInfo("America/La_Paz")
 HORA_DESDE, HORA_HASTA = 8, 21
 # WhatsApp solo deja escribir libremente 24 h después del último mensaje del cliente.
 TOPE = timedelta(hours=23)
+# A mano se puede hasta el final: el envío se guarda 5 minutos de margen.
+TOPE_A_MANO = timedelta(hours=23, minutes=54)
 # «Mañana le pago»: a quien avisó que sigue más tarde no se le insiste a las dos horas.
 ESPERA_SI_AVISO = timedelta(hours=20)
 
@@ -333,6 +336,9 @@ _CANDIDATOS_SQL = """
       AND NOT EXISTS (SELECT 1 FROM outbox_messages o WHERE o.tenant_id = c.tenant_id
                       AND o.conversation_id = c.id AND o.author_role = 'human'
                       AND o.created_at > c.last_inbound_at - interval '1 day')
+      AND NOT COALESCE((SELECT (e.payload->>'silenciado')::boolean FROM conversation_events e
+                        WHERE e.tenant_id = c.tenant_id AND e.conversation_id = c.id
+                          AND e.kind = 'recordatorio' ORDER BY e.id DESC LIMIT 1), FALSE)
       AND NOT EXISTS (SELECT 1 FROM sim_messages s WHERE s.tenant_id = c.tenant_id
                       AND s.chat_id = c.external_conversation_id AND %(sin_simulados)s)
     ORDER BY c.last_inbound_at
@@ -364,6 +370,44 @@ async def calladas(
             },
         )
         return [dict(f) for f in await cur.fetchall()]
+
+
+def proxima_hora(
+    settings: Settings, *, ultimo_cliente: datetime, lead: dict[str, Any] | None, ultimo: int | None
+) -> datetime | None:
+    """Cuándo le tocaría el recordatorio a este chat, si nadie escribe antes. None = no le toca."""
+    if settings.seguimiento_horas <= 0:
+        return None
+    espera = timedelta(hours=settings.seguimiento_horas)
+    if lead and lead.get("ultimo") == ultimo:  # ya se miró desde su último mensaje
+        if lead.get("seguimiento") != "despues":
+            return None
+        espera = ESPERA_SI_AVISO
+    toca = (ultimo_cliente + espera).astimezone(ZONA)
+    if toca.hour >= HORA_HASTA:
+        toca = (toca + timedelta(days=1)).replace(hour=HORA_DESDE, minute=0, second=0)
+    elif toca.hour < HORA_DESDE:
+        toca = toca.replace(hour=HORA_DESDE, minute=0, second=0)
+    return toca.astimezone(UTC) if toca - ultimo_cliente < TOPE else None
+
+
+async def silenciar(
+    conn: Any, *, tenant_id: str, conversation_id: int, silenciado: bool, usuario: str
+) -> bool:
+    """Una persona decide si a este chat se le recuerda. False = ese chat no existe."""
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "INSERT INTO conversation_events (tenant_id, conversation_id, kind, payload) "
+            "SELECT tenant_id, id, %s, %s::jsonb FROM conversations "
+            "WHERE tenant_id = %s AND id = %s RETURNING id",
+            (
+                KIND_PAUSA,
+                json.dumps({"silenciado": silenciado, "usuario": usuario}),
+                tenant_id,
+                conversation_id,
+            ),
+        )
+        return await cur.fetchone() is not None
 
 
 async def candidatos(
@@ -535,6 +579,7 @@ async def atender(
     arm: Any,
     adapter: Any,
     ahora: datetime,
+    a_mano: str = "",
 ) -> str:
     """Clasifica a un cliente, lo anota y, si toca, le escribe. Devuelve qué se hizo."""
     conv_id = int(fila["id"])
@@ -555,6 +600,8 @@ async def atender(
     )
 
     def decidir(actual: dict[str, Any]) -> str:
+        if a_mano:  # lo pidió una persona desde el panel
+            return "enviado"
         if lead.codigo:
             tuvo = lead.codigo in actual["pedidos_recordados"]
         else:
@@ -570,12 +617,62 @@ async def atender(
         fila,
         lead=lead,
         mensaje=mensaje,
-        clave=f"seguimiento:{conv_id}" + (f":{lead.codigo}" if lead.codigo else ""),
+        clave=f"seguimiento:{conv_id}"
+        + (f":mano:{a_mano}" if a_mano else f":{lead.codigo}" if lead.codigo else ""),
         decidir=decidir,
-        siguen=lambda conn: candidatos(conn, settings, ahora=ahora, conv=conv_id),
+        siguen=lambda conn: (
+            listo_para_escribirle(conn, settings, ahora=ahora, conv=conv_id)
+            if a_mano
+            else candidatos(conn, settings, ahora=ahora, conv=conv_id)
+        ),
         arm=arm,
         adapter=adapter,
         ahora=ahora,
+    )
+
+
+async def listo_para_escribirle(
+    conn: Any, settings: Settings, *, ahora: datetime, conv: int
+) -> list[dict[str, Any]]:
+    """El chat, si ahora mismo se le puede escribir: contestado, abierto y del agente."""
+    return await calladas(
+        conn, settings, ahora=ahora, silencio=timedelta(0), tope=TOPE_A_MANO, conv=conv
+    )
+
+
+async def recordar_ahora(
+    settings: Settings,
+    *,
+    tenant_id: str,
+    conversation_id: int,
+    idempotencia: str,
+    http: httpx.AsyncClient,
+    gateway: Any = None,
+    arm: Any = None,
+    adapter: Any = None,
+    ahora: datetime | None = None,
+) -> str:
+    """El botón «Enviar ahora» del panel: el mismo recordatorio, sin esperar su hora."""
+    ahora = ahora or datetime.now(UTC)
+    async with get_db_connection(settings, register_pgvector=False) as conn:
+        filas = [
+            f
+            for f in await listo_para_escribirle(conn, settings, ahora=ahora, conv=conversation_id)
+            if str(f["tenant_id"]) == tenant_id
+        ]
+        filas = await sin_los_de_kapso(conn, settings, filas, http) if filas else []
+        await conn.commit()
+    su_arm = arm or build_default_arm(settings, tenant_id)
+    if not filas or su_arm is None:
+        return "ocupado"
+    return await atender(
+        settings,
+        filas[0],
+        gateway=gateway or get_model_gateway(settings),
+        arm=su_arm,
+        adapter=adapter or KapsoAdapter(settings_for_tenant(settings, tenant_id)),
+        ahora=ahora,
+        a_mano=idempotencia,
     )
 
 

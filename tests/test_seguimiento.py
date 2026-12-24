@@ -374,6 +374,81 @@ async def test_la_lista_de_chats_dice_el_nivel(eva: Cliente, monkeypatch: Any) -
     pedir: Any = arm_inbox_router.listar_conversaciones
     antes = (await pedir(None, estado="", q="", limite=50))["conversaciones"][0]
     assert (antes["nivel"], antes["seguimiento"]) == (None, None)
+    assert antes["recordatorio"]["enviadoEn"] is None and not antes["recordatorio"]["silenciado"]
     await vuelta(eva, Lector("caliente"), Kapso())
     chat = (await pedir(None, estado="", q="", limite=50))["conversaciones"][0]
     assert (chat["nivel"], chat["seguimiento"]) == ("caliente", "enviado")
+    assert chat["recordatorio"]["enviadoEn"] and chat["recordatorio"]["proximoEn"] is None
+
+
+@pytest.mark.parametrize(
+    ("escribio", "lead", "sale"),
+    [
+        ("10:00", None, "24 12:00"),
+        ("20:00", None, "25 08:00"),  # a las 22:00 ya no se escribe
+        ("03:00", None, "24 08:00"),
+        ("10:00", {"ultimo": 7, "seguimiento": "enviado"}, None),
+        ("10:00", {"ultimo": 6, "seguimiento": "enviado"}, "24 12:00"),  # escribió después
+        ("14:00", {"ultimo": 7, "seguimiento": "despues"}, "25 10:00"),
+    ],
+)
+def test_el_panel_dice_a_que_hora_sale(escribio: str, lead: Any, sale: str | None) -> None:
+    cuando = datetime.fromisoformat(f"2026-12-24T{escribio}:00-04:00")
+    toca = seguimiento.proxima_hora(AJUSTES, ultimo_cliente=cuando, lead=lead, ultimo=7)
+    assert (toca and f"{toca.astimezone(seguimiento.ZONA):%d %H:%M}") == sale
+
+
+async def a_mano(c: Cliente, kapso: Kapso, clave: str, **k: Any) -> str:
+    def nada(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [], "paging": {}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(nada)) as http:
+        return await seguimiento.recordar_ahora(
+            AJUSTES,
+            tenant_id=k.pop("tenant", c.tenant),
+            conversation_id=c.conv,
+            idempotencia=clave,
+            http=http,
+            gateway=k.pop("ia", Lector()),
+            arm=ArmConTemas(),
+            adapter=kapso,
+            ahora=MEDIODIA,
+        )
+
+
+@pytest.mark.integration
+async def test_enviar_ahora_desde_el_panel(eva: Cliente) -> None:
+    kapso = Kapso()
+    await callada(eva, 0.2)
+    assert await vuelta(eva, Lector(), kapso) == {}  # todavía no le tocaba
+    assert await a_mano(eva, kapso, "a", tenant="otro-negocio") == "ocupado"
+    assert await a_mano(eva, kapso, "a") == "enviado"
+    assert await a_mano(eva, kapso, "a") == "enviado"  # doble toque: el mismo mensaje
+    assert len(kapso.enviados) == 1
+    assert await a_mano(eva, kapso, "b", ia=Lector("frio")) == "no"  # dijo que no: no se envía
+    await eva.sql("UPDATE conversations SET status = 'handoff' WHERE tenant_id = %s")
+    assert await a_mano(eva, kapso, "c") == "ocupado"
+    assert len(kapso.enviados) == 1
+
+
+@pytest.mark.integration
+async def test_no_recordar_se_respeta_y_se_puede_volver_atras(eva: Cliente) -> None:
+    kapso = Kapso()
+
+    async def poner(silenciado: bool, tenant: str = "") -> bool:
+        async with get_db_connection(AJUSTES, register_pgvector=False) as conn:
+            hecho = await seguimiento.silenciar(
+                conn,
+                tenant_id=tenant or eva.tenant,
+                conversation_id=eva.conv,
+                silenciado=silenciado,
+                usuario="Dueño",
+            )
+            await conn.commit()
+            return hecho
+
+    assert not await poner(True, "otro-negocio")
+    assert await poner(True)
+    assert await vuelta(eva, Lector(), kapso) == {}
+    assert await poner(False)
+    assert await vuelta(eva, Lector(), kapso) == {"enviado": 1}
