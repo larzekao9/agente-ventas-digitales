@@ -51,6 +51,30 @@ SILENCIO = timedelta(minutes=30)
 ENTRE_MENSAJES = timedelta(hours=1)
 
 
+def hora_del_saludo(
+    settings: Settings,
+    *,
+    ultimo_cliente: datetime,
+    lead: dict[str, Any] | None,
+    ultimo: int | None,
+    ultimo_aviso: datetime | None,
+    ahora: datetime,
+) -> datetime | None:
+    """Cuándo le tocaría el mensaje de Navidad a este chat, para el panel. None = no le toca."""
+    if not settings.saludo_navidad.strip() or settings.seguimiento_horas <= 0:
+        return None
+    if lead and lead.get("ultimo") == ultimo and lead.get("etapa") == "cerrado":
+        return None
+    hora = datetime.fromisoformat(settings.saludo_navidad)
+    vence = ultimo_cliente + TOPE
+    toca = max(hora - ANTES if vence < hora + DURA / 2 else hora, ultimo_cliente + SILENCIO)
+    if ultimo_aviso is not None:
+        toca = max(toca, ultimo_aviso + ENTRE_MENSAJES)
+    if max(toca, ahora) >= min(hora + DURA, vence):
+        return None
+    return toca.astimezone(UTC)
+
+
 def _precio(monto: float) -> str:
     return bs(monto).removesuffix(",00")
 

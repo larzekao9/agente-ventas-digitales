@@ -192,3 +192,24 @@ async def test_no_se_pega_al_recordatorio_de_hace_un_rato(eva: Cliente) -> None:
     )
     assert await vuelta(eva, kapso, LA_HORA) == {}
     assert await vuelta(eva, kapso, LA_HORA + timedelta(minutes=11)) == {"enviado": 1}
+
+
+def test_el_panel_sabe_a_que_hora_sale() -> None:
+    def hora(
+        escribio: datetime, *, ahora: datetime = PREVIA + timedelta(hours=1), **k: Any
+    ) -> datetime | None:
+        datos: dict[str, Any] = {"lead": None, "ultimo": 7, "ultimo_aviso": None, **k}
+        return saludo.hora_del_saludo(AJUSTES, ultimo_cliente=escribio, ahora=ahora, **datos)
+
+    minutos = timedelta(minutes=1)
+    assert hora(LA_HORA - timedelta(hours=10)) == LA_HORA
+    assert hora(LA_HORA - 20 * minutos) == LA_HORA + 10 * minutos  # entró a las 23:20
+    assert hora(LA_HORA - 5 * minutos) is None  # no llega antes de la medianoche
+    assert hora(LA_HORA - timedelta(hours=24, minutes=30), ahora=PREVIA) == PREVIA
+    assert hora(LA_HORA - timedelta(hours=30)) is None  # WhatsApp ya no deja escribirle
+    assert hora(LA_HORA - timedelta(hours=10), ahora=LA_HORA + 20 * minutos) is None
+    aviso = LA_HORA - 50 * minutos
+    assert hora(LA_HORA - timedelta(hours=10), ultimo_aviso=aviso) == LA_HORA + 10 * minutos
+    cerrado = {"etapa": "cerrado", "ultimo": 7}
+    assert hora(LA_HORA - timedelta(hours=10), lead=cerrado) is None
+    assert hora(LA_HORA - timedelta(hours=10), lead={**cerrado, "ultimo": 6}) == LA_HORA

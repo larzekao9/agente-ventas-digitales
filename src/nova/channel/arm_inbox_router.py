@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from nova.channel import repository
 from nova.channel.dispatcher import dispatch_outbox_batch
 from nova.channel.kapso_adapter import KapsoAdapter
+from nova.channel.saludo import hora_del_saludo
 from nova.channel.seguimiento import nota_del_lead, proxima_hora, recordar_ahora, silenciar
 from nova.channel.tenants import settings_for_tenant
 from nova.config import get_settings, omitir_simulados
@@ -206,6 +207,11 @@ async def listar_conversaciones(
                           AND (o.idempotency_key LIKE 'seguimiento:%%'
                                OR o.idempotency_key LIKE 'saludo:%%')
                     ) AS recordado_en,
+                    (
+                        SELECT MAX(o.created_at) FROM outbox_messages o
+                        WHERE o.tenant_id = c.tenant_id AND o.conversation_id = c.id
+                          AND o.status = 'sent' AND o.idempotency_key LIKE 'saludo:%%'
+                    ) AS saludado_en,
                     ARRAY(
                         SELECT e.payload->>'codigo' FROM conversation_events e
                         WHERE e.tenant_id = c.tenant_id AND e.conversation_id = c.id
@@ -253,7 +259,7 @@ async def listar_conversaciones(
                 continue
         ultimo_en = r.get("ultimo_en") or r.get("updated_at")
         lead = r.get("lead") or {}
-        proximo = None
+        proximo = navidad = None
         if est == "agente" and r.get("last_inbound_at") and not r.get("le_escribio_persona"):
             proximo = proxima_hora(
                 settings,
@@ -261,6 +267,15 @@ async def listar_conversaciones(
                 lead=lead,
                 ultimo=r.get("ultimo_id"),
             )
+            if not r.get("saludado_en"):
+                navidad = hora_del_saludo(
+                    settings,
+                    ultimo_cliente=r["last_inbound_at"],
+                    lead=lead,
+                    ultimo=r.get("ultimo_id"),
+                    ultimo_aviso=r.get("recordado_en"),
+                    ahora=datetime.now(UTC),
+                )
         salida.append(
             {
                 "id": str(r["id"]),
@@ -281,6 +296,10 @@ async def listar_conversaciones(
                     "enviadoEn": r["recordado_en"].isoformat() if r.get("recordado_en") else None,
                     # La hora vale para uno nuevo: si ya tuvo el suyo, el panel no la muestra.
                     "proximoEn": proximo.isoformat() if proximo else None,
+                    "navidadEn": navidad.isoformat() if navidad else None,
+                    "navidadEnviadaEn": r["saludado_en"].isoformat()
+                    if r.get("saludado_en")
+                    else None,
                     "pedidos": r.get("pedidos_recordados") or [],
                     "silenciado": bool(r.get("silenciado")),
                 },
