@@ -1,6 +1,7 @@
 """El último mensaje de Navidad: a quién, a qué hora y una sola vez."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -126,16 +127,43 @@ async def test_con_pedido_sin_pagar_va_su_qr(eva: Cliente) -> None:  # noqa: F81
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("caso", ["frio", "caliente", "pagado", "por_validar", "rechazado"])
+@pytest.mark.parametrize("caso", ["frio", "rechazado"])
 async def test_a_estos_no(eva: Cliente, caso: str) -> None:  # noqa: F811
     kapso, vistos = Kapso(), set()
     await callada_desde(eva, LA_HORA - timedelta(hours=5))
-    es_pago = caso not in ("frio", "caliente")
+    es_pago = caso != "frio"
     ia = Lector("caliente" if es_pago else caso)
     arm = ArmPorPagarConTemas(pago=caso) if es_pago else None
     assert await vuelta(eva, kapso, LA_HORA, ia=ia, arm=arm, vistos=vistos) == {"no": 1}
     assert await vuelta(eva, kapso, LA_HORA, ia=ia, arm=arm, vistos=vistos) == {}
     assert kapso.enviados == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("caso", "dice"),
+    [
+        ("caliente", "Todavía est"),
+        ("pagado", "Gracias por"),
+        ("por_validar", "Ya recibimos"),
+    ],
+)
+async def test_calientes_y_quienes_ya_compraron(eva: Cliente, caso: str, dice: str) -> None:  # noqa: F811
+    kapso = Kapso()
+    await callada_desde(eva, LA_HORA - timedelta(hours=5))
+    arm = None if caso == "caliente" else ArmPorPagarConTemas(pago=caso)
+    ia = Lector("caliente")
+    assert await vuelta(eva, kapso, LA_HORA, ia=ia, arm=arm) == {"enviado": 1}
+    assert dice in kapso.enviados[0]
+    fila = (await eva.salida())[-1]
+    assert fila["delivery_mode"] == "buttons" and "image_base64" not in fila["payload_json"]
+    assert await vuelta(eva, kapso, LA_HORA + timedelta(minutes=1), ia=ia, arm=arm) == {}
+
+
+def test_al_que_reclama_no_se_le_ofrece_otra() -> None:
+    pagado = [SimpleNamespace(codigo="P-1", pagoEstado="pagado", pedidoEstado="completado")]
+    assert saludo.compra_de(Lead("frio", "", etapa="cerrado"), pagado) == ""
+    assert saludo.compra_de(Lead("caliente", "", etapa="cerrado"), pagado) == "compro"
 
 
 @pytest.mark.integration
@@ -153,9 +181,8 @@ async def test_pago_despues_de_clasificado_ya_no_se_le_cobra(eva: Cliente) -> No
     )
     await callada_desde(eva, LA_HORA - timedelta(hours=5))
     pagado = ArmPorPagarConTemas(pago="pagado")
-    assert await vuelta(eva, kapso, LA_HORA, ia=ia, arm=pagado) == {"no": 1}
-    debe = ArmPorPagarConTemas(pago="pendiente")
-    assert await vuelta(eva, kapso, LA_HORA, ia=ia, arm=debe) == {"enviado": 1}
+    assert await vuelta(eva, kapso, LA_HORA, ia=ia, arm=pagado) == {"enviado": 1}
+    assert "Gracias por" in kapso.enviados[0] and "falta el pago" not in kapso.enviados[0]
     assert ia.veces == 0  # no hizo falta volver a leer la charla
 
 
@@ -210,6 +237,7 @@ def test_el_panel_sabe_a_que_hora_sale() -> None:
     assert hora(LA_HORA - timedelta(hours=10), ahora=LA_HORA + 20 * minutos) is None
     aviso = LA_HORA - 50 * minutos
     assert hora(LA_HORA - timedelta(hours=10), ultimo_aviso=aviso) == LA_HORA + 10 * minutos
-    cerrado = {"etapa": "cerrado", "ultimo": 7}
+    cerrado = {"nivel": "frio", "etapa": "cerrado", "ultimo": 7}
     assert hora(LA_HORA - timedelta(hours=10), lead=cerrado) is None
     assert hora(LA_HORA - timedelta(hours=10), lead={**cerrado, "ultimo": 6}) == LA_HORA
+    assert hora(LA_HORA - timedelta(hours=10), lead={**cerrado, "nivel": "caliente"}) == LA_HORA

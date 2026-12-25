@@ -1,8 +1,8 @@
-"""El último mensaje de Navidad: a los tibios y a quien dejó un pedido sin pagar.
+"""El último mensaje de Navidad: a tibios, calientes, pedidos sin pagar y a quien ya compró.
 
 Sale a la hora de `saludo_navidad`. A quien se le vencen antes las 24 h de WhatsApp se le escribe
-tres horas y pico antes, porque después ya no se puede. Uno por conversación; quien ya compró, dijo
-que no o espera a una persona no lo recibe.
+tres horas y pico antes, porque después ya no se puede. Uno por conversación; quien dijo que no,
+reclama o espera a una persona no lo recibe. A quien ya compró se le ofrece otra.
 """
 
 from __future__ import annotations
@@ -63,7 +63,8 @@ def hora_del_saludo(
     """Cuándo le tocaría el mensaje de Navidad a este chat, para el panel. None = no le toca."""
     if not settings.saludo_navidad.strip() or settings.seguimiento_horas <= 0:
         return None
-    if lead and lead.get("ultimo") == ultimo and lead.get("etapa") == "cerrado":
+    cerrado = lead and lead.get("ultimo") == ultimo and lead.get("etapa") == "cerrado"
+    if lead and cerrado and lead.get("nivel") != "caliente":  # cerrado y caliente: ya compró
         return None
     hora = datetime.fromisoformat(settings.saludo_navidad)
     vence = ultimo_cliente + TOPE
@@ -79,7 +80,19 @@ def _precio(monto: float) -> str:
     return bs(monto).removesuffix(",00")
 
 
-def redactar(lead: Lead, *, producto: Any, usted: bool, con_qr: bool) -> tuple[str, list[str]]:
+def compra_de(lead: Lead, pedidos: list[Any]) -> str:
+    """«compro», «en_revision» (mandó su comprobante) o vacío. Al frío, nunca."""
+    if lead.nivel == "frio" or lead.codigo:
+        return ""
+    if codigos_en_revision(pedidos):
+        return "en_revision"
+    pagos = [str(getattr(p.pagoEstado, "value", p.pagoEstado)) for p in pedidos]
+    return "compro" if "pagado" in pagos and not pedidos_abiertos(pedidos) else ""
+
+
+def redactar(
+    lead: Lead, *, producto: Any, usted: bool, con_qr: bool, compra: str = ""
+) -> tuple[str, list[str]]:
     if lead.codigo:
         listo = (
             f"🎄 ¡Feliz Navidad! {'Su' if usted else 'Tu'} pedido *{lead.codigo}* de {lead.total} "
@@ -92,6 +105,19 @@ def redactar(lead: Lead, *, producto: Any, usted: bool, con_qr: bool) -> tuple[s
     esta, le, preparo = (
         ("está", "le", "¿Le preparo una?") if usted else ("estás", "te", "¿Te preparo una?")
     )
+    if compra:
+        gracias = (
+            ("Gracias por su compra." if usted else "Gracias por tu compra.")
+            if compra == "compro"
+            else (f"Ya recibimos {'su' if usted else 'tu'} comprobante y lo estamos revisando.")
+        )
+        quiere, otra = ("quiere", "Le") if usted else ("quieres", "Te")
+        return (
+            f"🎄 ¡Feliz Navidad! {gracias}\n\n¿Hay alguien más a quien {quiere} sorprender hoy? "
+            f"{otra} preparo otra *{producto.nombre}* por {_precio(producto.precio_bs)} y {le} "
+            "llega por este chat.",
+            ["Quiero 1", "Quiero 2", "Quiero 3"],
+        )
     return (
         f"🎄 ¡Feliz Navidad! Todavía {esta} a tiempo de sorprender a alguien: la "
         f"*{producto.nombre}* cuesta {_precio(producto.precio_bs)} y {le} llega por este chat.\n\n"
@@ -102,8 +128,8 @@ def redactar(lead: Lead, *, producto: Any, usted: bool, con_qr: bool) -> tuple[s
 
 async def como_quedo(
     settings: Settings, fila: dict[str, Any], *, gateway: Any, arm: Any
-) -> Lead | None:
-    """Usa la clasificación que ya hay si no escribió desde entonces; los pedidos se leen ahora."""
+) -> tuple[Lead, str] | None:
+    """Cómo quedó y si ya compró. La clasificación se reusa; los pedidos se leen ahora."""
     leido = await leer_charla(settings, fila)
     if leido is None:
         return None
@@ -113,9 +139,10 @@ async def como_quedo(
     )
     antes = fila["lead"] or {}
     if antes.get("ultimo") != fila["ultimo"]:
-        return await clasificar(
+        lead = await clasificar(
             gateway, transcript=transcript, pedidos=pedidos, puntos=puntos, anuncio=anuncio
         )
+        return lead, compra_de(lead, pedidos)
     abiertos = pedidos_abiertos(pedidos)
     pagos = [str(getattr(p.pagoEstado, "value", p.pagoEstado)) for p in pedidos]
     nivel, motivo = str(antes.get("nivel")), str(antes.get("motivo") or "")
@@ -127,11 +154,13 @@ async def como_quedo(
         or (not abiertos and "pagado" in pagos)
     )
     if cerrado:
-        return Lead(nivel, motivo, etapa="cerrado")
+        lead = Lead(nivel, motivo, etapa="cerrado")
+        return lead, compra_de(lead, pedidos)
     if abiertos:
         p = abiertos[-1]
-        return Lead("caliente", motivo, "por_pagar", False, str(p["codigo"]), bs(p["total_bs"]))
-    return Lead(nivel, motivo)
+        total = bs(p["total_bs"])
+        return Lead("caliente", motivo, "por_pagar", False, str(p["codigo"]), total), ""
+    return Lead(nivel, motivo), ""
 
 
 async def saludar(
@@ -144,10 +173,11 @@ async def saludar(
     ahora: datetime,
 ) -> str:
     tenant_id, conv_id = str(fila["tenant_id"]), int(fila["id"])
-    lead = await como_quedo(settings, fila, gateway=gateway, arm=arm)
-    if lead is None:
+    quedo = await como_quedo(settings, fila, gateway=gateway, arm=arm)
+    if quedo is None:
         return "apagado"
-    if lead.etapa == "cerrado" or not (lead.codigo or lead.nivel == "tibio"):
+    lead, compra = quedo
+    if lead.etapa == "cerrado" and not compra:
         return "no"
     trato, qr = await trato_y_qr(arm, tenant_id=tenant_id, trato=settings.agent_trato)
     productos = await arm.search_catalog(tenant_id=tenant_id, query=None)
@@ -163,6 +193,7 @@ async def saludar(
         producto=productos[0] if productos else None,
         usted=trato == "usted",
         con_qr=qr is not None,
+        compra=compra,
     )
 
     async def siguen(conn: Any) -> list[dict[str, Any]]:
