@@ -9,6 +9,7 @@ import psycopg
 from nova.channel.models import CustomerIdentity, NormalizedMessage
 from nova.channel.splitting import split_payload
 from nova.infra.storage import StoredMedia
+from nova.security.fugas import mensaje_para_enviar, texto_para_enviar
 
 AsyncConn = psycopg.AsyncConnection[dict[str, Any]]
 
@@ -213,6 +214,9 @@ async def enqueue_outbox_message(
     author_name: str | None = None,
 ) -> int | None:
     """Encola un mensaje saliente en outbox_messages con garantía de idempotencia."""
+    # Antes de guardar y de partir: el panel y el historial ven lo mismo que el cliente.
+    payload = mensaje_para_enviar(payload)
+    fallback_template_params = [texto_para_enviar(p) for p in fallback_template_params or []]
     parts = split_payload(delivery_mode, payload)
     if len(parts) > 1:
         ids = [

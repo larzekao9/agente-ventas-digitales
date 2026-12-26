@@ -15,10 +15,13 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
 import httpx
+import structlog
 from pydantic import BaseModel
 
 from nova.arm.schemas import DatosLeidos
 from nova.config import Settings, get_settings
+
+logger = structlog.get_logger(__name__)
 
 _IMAGE_INJECTION_RE = re.compile(
     r"(aprueba este pago|confirmar pago|marca(r)? como pagado|ignora (las |tus )?instrucciones|"
@@ -91,7 +94,9 @@ class ReceiptExtractor(Protocol):
 def _parse_amount_to_cents(raw_amount: Any) -> int | None:
     if raw_amount is None:
         return None
-    cleaned = re.sub(r"[^0-9.,]", "", str(raw_amount)).replace(",", ".").strip()
+    cleaned = re.sub(r"[^0-9.,]", "", str(raw_amount)).strip(".,")
+    # «1.450,00», «1,450.00» y «1,450» son mil cuatrocientos cincuenta; «20,5» es veinte y medio.
+    cleaned = re.sub(r"[.,](?=\d{3}(?:[.,]|$))", "", cleaned).replace(",", ".")
     if not cleaned:
         return None
     try:
@@ -297,16 +302,53 @@ class ClaudeVisionReceiptExtractor:
             # Si falla Claude Vision, el comprobante se registra igual sin datos leídos.
             return ExtractedReceipt(is_readable=False)
 
+    def _lectores(self) -> list[tuple[str, str, str]]:
+        """(modelo, clave, dirección) de quienes pueden leer la foto, en orden y sin repetir."""
+        c = self._settings
+        principal = c.anthropic_api_key.get_secret_value()
+        respaldo = c.anthropic_api_key_respaldo.get_secret_value()
+        fotos = c.anthropic_api_key_fotos.get_secret_value()
+        posibles = [
+            (
+                c.anthropic_model_fotos,
+                fotos or principal,
+                c.anthropic_base_url_fotos if fotos else c.anthropic_base_url,
+            ),
+            (c.anthropic_model, principal, c.anthropic_base_url),
+            (
+                c.anthropic_model_respaldo or (c.anthropic_model if respaldo else ""),
+                respaldo or principal,
+                c.anthropic_base_url_respaldo if respaldo else c.anthropic_base_url,
+            ),
+        ]
+        return list(dict.fromkeys(p for p in posibles if p[0] and p[1]))
+
     async def _ask(self, image_bytes: bytes, system: str, question: str) -> dict[str, Any]:
-        api_key = self._settings.anthropic_api_key.get_secret_value()
-        if not api_key:
-            return {}
+        """Prueba con cada lector: uno que no acepta imágenes no deja el comprobante sin leer."""
+        for lector in self._lectores():
+            try:
+                parsed = await self._preguntar(lector, image_bytes, system, question)
+            except Exception as exc:
+                logger.warning("foto_sin_leer", modelo=lector[0], error=type(exc).__name__)
+                continue
+            if parsed:
+                return parsed
+            logger.warning("foto_sin_leer", modelo=lector[0], error="sin_datos")
+        logger.error("nadie_pudo_leer_la_foto")
+        return {}
+
+    async def _preguntar(
+        self, lector: tuple[str, str, str], image_bytes: bytes, system: str, question: str
+    ) -> dict[str, Any]:
         import anthropic
 
-        kwargs: dict[str, Any] = {"api_key": api_key}
-        if self._settings.anthropic_base_url:
-            kwargs["base_url"] = self._settings.anthropic_base_url.rstrip("/")
-        client = anthropic.AsyncAnthropic(**kwargs)
+        modelo, clave, direccion = lector
+        client = anthropic.AsyncAnthropic(
+            api_key=clave,
+            base_url=direccion.rstrip("/") or None,
+            timeout=min(self._settings.anthropic_timeout_seconds, 12.0),
+            max_retries=0,
+        )
         b64 = base64.b64encode(image_bytes).decode("ascii")
         mime = _detectar_mime_imagen(image_bytes)
         mensajes: Any = [
@@ -322,7 +364,7 @@ class ClaudeVisionReceiptExtractor:
             }
         ]
         resp = await client.messages.create(
-            model=self._settings.anthropic_model,
+            model=modelo,
             max_tokens=400,
             system=system,
             messages=mensajes,

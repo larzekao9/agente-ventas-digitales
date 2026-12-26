@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 
 from nova.execution.commerce_flow import normalize, product_tokens
+from nova.security.fugas import sin_orden_interna
 from nova.security.pii import mask_pii
 
 MAX_TRANSCRIPT = 400
@@ -19,7 +20,7 @@ _BACK_REFERENCE_RE = re.compile(
     r"\b(antes|al principio|al inicio|hace rato|la otra vez|el otro dia|me dijiste|te dije|"
     r"te pedi|te habia|me habias|que vimos|que viamos|estabamos|mencionaste|recuerdas|acuerdas)\b"
 )
-_PLACEHOLDERS = {
+PLACEHOLDERS = {
     "image": "[envió una foto]",
     "audio": "[envió una nota de voz que no se entendió]",
     "video": "[envió un video]",
@@ -75,7 +76,10 @@ async def load_transcript(
 
     transcript: list[dict[str, str]] = []
     for row in reversed(rows):
-        body = str(row["body"] or "").strip() or _PLACEHOLDERS.get(str(row["kind"]), "")
+        body = str(row["body"] or "").strip()
+        if row["role"] == "assistant" and body and not (body := sin_orden_interna(body)):
+            continue  # era solo una orden interna: si la IA la ve, la imita
+        body = body or PLACEHOLDERS.get(str(row["kind"]), "")
         if (
             row["role"] == "assistant"
             and row["kind"] == "image"

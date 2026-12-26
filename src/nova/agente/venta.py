@@ -362,7 +362,13 @@ def cierre_con_qr(trato: str) -> str:
 def pide_pagar(texto_cliente: str) -> bool:
     """«Quiero pagar», «pasa el QR», «cómo pago»."""
     p = plano(texto_cliente)
-    return len(p) <= 120 and bool(_PIDE_PAGAR.search(p)) and not _NO_PIDE_PAGAR.search(p)
+    return (
+        len(p) <= 120
+        and bool(_PIDE_PAGAR.search(p))
+        and not (
+            _NO_PIDE_PAGAR.search(p) or re.search(r"\bhasta (?:cuando|que)\b|\bcuanto tiempo\b", p)
+        )
+    )
 
 
 def ofrecio_qr(ultimo_mensaje: str) -> bool:
@@ -460,7 +466,15 @@ def solo_pide_info(texto_cliente: str) -> bool:
     return not pide_tema(texto_cliente) and bool(_PIDE_INFO.search(plano(texto_cliente)))
 
 
+# «¿Y si no me gusta?», «no quiero que me estafen»: pregunta o teme, no rechaza.
+_NO_ES_RECHAZO = re.compile(
+    r"\bsi (?:ya )?no (?:me|la|lo|le)\b|\bno (?:quiero|deseo) (?:que|perder)\b"
+)
+
+
 def dice_que_no(texto_cliente: str) -> bool:
+    if _NO_ES_RECHAZO.search(plano(texto_cliente)):
+        return False
     return bool(_SE_BAJA.search(plano(texto_cliente))) or bool(
         re.search(
             r"\bno,? gracias\b|\bno (lo |la |las )?(quiero|deseo)\b|\bno me (interesa|gusta)\b|"
@@ -502,6 +516,7 @@ def rechaza_comprar(texto_cliente: str) -> bool:
                 p,
             )
         )
+        and not _NO_ES_RECHAZO.search(p)
         and not re.search(r"\d|\b(pero|pagar|persona|sino)\b|\bquiero\b.*\bquiero\b", p)
     )
 

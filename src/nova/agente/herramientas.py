@@ -383,6 +383,12 @@ class Turno:
     comprobante_error: str = ""
     inyeccion_en_foto: bool = False
     nombre_perfil: str = ""  # el de su WhatsApp: con ese se registra el pedido
+    pedidos: list[Any] = field(default_factory=list)  # todos los suyos, como están en el sistema
+    pedidos_leidos: bool = False  # la plataforma contestó: se sabe si tiene pedidos y pagos
+    hechas: set[str] = field(default_factory=set)  # herramientas que terminaron bien
+    ficha: str = ""  # tienda y catálogo tal como los da el sistema
+    persona_avisada: bool = False
+    ya_pagados: list[str] = field(default_factory=list)  # lo dijo el sistema al intentar cambiarlos
     qr_empujado: bool = False  # el QR del pedido va en esta respuesta sin que lo pidiera
 
     def _paso(self, nombre: str) -> str:
@@ -693,15 +699,95 @@ async def _crear_pedido(t: Turno) -> dict[str, Any]:
     }
 
 
+_ESQUEMAS: dict[str, dict[str, Any]] = {str(h["name"]): h["input_schema"] for h in TOOLS}
+_EN_LETRAS = {
+    p: i
+    for i, p in enumerate(
+        ("cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez")
+    )
+} | {"un": 1, "una": 1}
+
+
+def _segun(esquema: dict[str, Any], valor: Any, donde: str, mal: list[str]) -> Any:
+    """El valor con la forma que pide el esquema; lo que no se entiende se anota en `mal`."""
+    tipo = esquema.get("type")
+    if tipo in ("array", "object") and isinstance(valor, str):
+        try:
+            valor = json.loads(valor)
+        except ValueError:
+            valor = [valor] if esquema.get("items", {}).get("type") == "string" else None
+    if tipo == "array":
+        if isinstance(valor, dict | str):
+            valor = [valor]
+        if not isinstance(valor, list):
+            mal.append(donde)
+            return []
+        return [_segun(esquema.get("items") or {}, v, donde, mal) for v in valor]
+    if tipo == "object":
+        if not isinstance(valor, dict):
+            mal.append(donde)
+            return {}
+        campos = esquema.get("properties") or {}
+        for falta in esquema.get("required") or []:
+            if valor.get(falta) is None:
+                mal.append(f"falta {falta}")
+        return {
+            k: _segun(campos[k], v, k, mal)
+            for k, v in valor.items()
+            if k in campos and v is not None
+        }
+    if tipo == "integer":
+        crudo = str(valor).strip().lower()
+        if crudo in _EN_LETRAS:
+            return _EN_LETRAS[crudo]
+        try:
+            numero = float(crudo)
+        except ValueError:
+            numero = 0.5
+        if isinstance(valor, bool) or not numero.is_integer():
+            mal.append(f"{donde} debe ser un número entero")
+            return 0
+        return int(numero)
+    if tipo == "string":
+        if isinstance(valor, dict | list):
+            mal.append(donde)
+            return ""
+        return str(valor)
+    return valor
+
+
+def a_medida(nombre: str, entrada: Any) -> tuple[dict[str, Any], list[str]]:
+    """Los datos de la herramienta según su esquema: un modelo descuidado no tumba el turno."""
+    esquema = _ESQUEMAS.get(nombre)
+    if esquema is None:
+        return (entrada if isinstance(entrada, dict) else {}), []
+    mal: list[str] = []
+    # Lo obligatorio que falta arriba lo explica cada herramienta con su propio mensaje.
+    limpio = _segun({**esquema, "required": []}, entrada or {}, "los datos", mal)
+    return limpio, list(dict.fromkeys(mal))
+
+
 async def ejecutar(t: Turno, nombre: str, entrada: dict[str, Any]) -> str:
     """Corre una herramienta y devuelve el texto que verá Claude."""
     t.usadas.append(nombre)
     try:
-        salida = await _ejecutar(t, nombre, await _con_ids_del_catalogo(t, entrada))
+        entrada, mal = a_medida(nombre, entrada)
+        if mal:
+            salida: Any = {"error": f"Dato mal escrito: {', '.join(mal)}. Corrígelo y repite."}
+        else:
+            salida = await _ejecutar(t, nombre, await _con_ids_del_catalogo(t, entrada))
     except ArmUnavailableError:
         salida = {"error": "El sistema del negocio no responde. Dilo y ofrece pasar a una persona."}
     except ArmApiError as exc:
         salida = {"error": f"El sistema rechazó la operación: {str(exc)[:200]}"}
+    if nombre == "registrar_comprobante":
+        bien = t.comprobante_registrado
+    else:
+        bien = not (isinstance(salida, dict) and {"error", "pregunta"} & set(salida))
+    if bien:
+        t.hechas.add(nombre)
+    elif isinstance(salida, dict) and salida.get("motivo") == "ya_pagado":
+        t.ya_pagados.append(str(entrada.get("codigo") or "").strip().upper())
     texto = salida if isinstance(salida, str) else _json(salida)
     t.salidas.append(texto)
     return texto

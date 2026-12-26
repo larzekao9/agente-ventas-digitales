@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     anthropic_model_respaldo: str = "claude-sonnet-5"
     anthropic_api_key_respaldo: SecretStr = SecretStr("")
     anthropic_base_url_respaldo: str = ""
+    # Quién lee las fotos (comprobantes). Vacío = la principal; si no puede, la de respaldo.
+    # Hace falta cuando la principal no acepta imágenes. Sin clave propia usa la de la principal.
+    anthropic_model_fotos: str = ""
+    anthropic_api_key_fotos: SecretStr = SecretStr("")
+    anthropic_base_url_fotos: str = ""
     # Una respuesta normal tarda 2 a 6 s. Más que esto es que se colgó: cada espera ocupa un cupo.
     anthropic_timeout_seconds: float = Field(default=20.0, gt=0.0)
     # Peticiones a Claude a la vez (los routers suelen limitarlas; con más responden 429).

@@ -1099,13 +1099,13 @@ async def test_no_repite_la_misma_respuesta_seguida() -> None:
     out = await turno(
         Claude(
             texto("¿En qué le ayudo con algo de la tienda?"),
-            texto("Tenemos ofertas en cocina, ¿le muestro?"),
+            texto("Tenemos cosas de cocina, ¿le muestro?"),
         ),
         Arm(),
         "xd",
         transcript=charla,
     )
-    assert out["reply_text"] == "Tenemos ofertas en cocina, ¿le muestro?"
+    assert out["reply_text"] == "Tenemos cosas de cocina, ¿le muestro?"
 
 
 async def test_responde_siempre_en_espanol() -> None:
